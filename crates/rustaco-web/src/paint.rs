@@ -1,5 +1,5 @@
-//! Drawing backends. [`Editor::render`](super::Editor) paints a frame through the
-//! [`Painter`] trait; [`CanvasPainter`] draws on a 2D canvas, [`GlPainter`] turns the same
+//! Drawing backends. [`Editor::render`](super::Editor) paints a frame through
+//! [`rustaco_view::paint::Painter`]; [`CanvasPainter`] draws on a 2D canvas, [`GlPainter`] turns the same
 //! calls into one buffer of quads for WebGL.
 //!
 //! The WebGL buffer holds every rectangle and glyph of the frame in painting order, so JS
@@ -9,73 +9,20 @@
 
 use std::collections::HashMap;
 
-use rustaco_view::{FrameLine, INLAY_STYLE, Rect};
+use rustaco_view::paint::{Align, Block, GlyphRun, LABEL_STYLE, Painter, Palette, Rgba};
+use rustaco_view::{FrameLine, INLAY_STYLE, Rect, TextRun};
 use web_sys::CanvasRenderingContext2d;
 
 use super::{CHROME, CssStyle, STYLES, draw_blocks, draw_runs};
 
-/// Horizontal anchor of a label.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Align {
-    Left,
-    Center,
-    Right,
+/// Colour as `0xRRGGBBAA`, the format of [`Painter`], from a CSS string.
+pub fn color_of(css: &str) -> Rgba {
+    rgba(css).swap_bytes()
 }
 
-/// What [`Editor::render`](super::Editor) draws with. Coordinates are CSS pixels; colours
-/// are CSS `#rrggbbaa` strings, as the theme tables hold them.
-pub trait Painter {
-    fn dpr(&self) -> f64;
-    fn rect(&mut self, color: &str, x: f64, y: f64, w: f64, h: f64);
-    /// Draws the text runs of `lines`, styled from the theme.
-    fn text_runs(&mut self, lines: &[FrameLine]);
-    /// A short monospace label (line number, fold ellipsis, whitespace mark) centred
-    /// vertically on `y`.
-    fn label(&mut self, text: &str, x: f64, y: f64, align: Align, color: &str);
-    /// Limits drawing to a rectangle until [`Painter::unclip`]. Not nested.
-    fn clip(&mut self, x: f64, y: f64, w: f64, h: f64);
-    fn unclip(&mut self);
-    /// Minimap blocks: x, y, width, height and colour, drawn at `alpha`.
-    fn blocks(&mut self, blocks: &[(f64, f64, f64, f64, &str)], alpha: f64);
-    /// A small triangle in the gutter: pointing right when `folded`, down when open.
-    fn triangle(&mut self, color: &str, cx: f64, cy: f64, r: f64, folded: bool);
-
-    /// An underline along the bottom of `r`: 1 solid, 2 wavy, 3 dotted.
-    fn underline(&mut self, r: &Rect, style: u8, color: &str) {
-        let (x0, x1) = (r.x as f64, (r.x + r.width) as f64);
-        let y = (r.y + r.height) as f64 - 2.0;
-        match style {
-            2 => {
-                // A zigzag with a 4 px period, the usual squiggle under diagnostics, in
-                // one-pixel steps.
-                let mut x = x0;
-                while x < x1 {
-                    let phase = (x - x0) % 4.0;
-                    let dy = if phase < 2.0 { phase } else { 4.0 - phase };
-                    self.rect(color, x, y - dy - 0.5, 1.0, 1.0);
-                    x += 1.0;
-                }
-            }
-            3 => {
-                let mut x = x0;
-                while x < x1 {
-                    self.rect(color, x, y - 0.5, 1.0, 1.0);
-                    x += 3.0;
-                }
-            }
-            _ => self.rect(color, x0, y - 0.5, x1 - x0, 1.0),
-        }
-    }
-
-    /// A one-pixel outline just inside `r`.
-    fn outline(&mut self, color: &str, r: &Rect) {
-        let one = 1.0 / self.dpr();
-        let (x, y, w, h) = (r.x as f64, r.y as f64, r.width as f64, r.height as f64);
-        self.rect(color, x, y, w, one);
-        self.rect(color, x, y + h - one, w, one);
-        self.rect(color, x, y, one, h);
-        self.rect(color, x + w - one, y, one, h);
-    }
+/// `#rrggbbaa` for the canvas.
+fn css(color: Rgba) -> String {
+    format!("#{color:08x}")
 }
 
 fn style_table<R>(f: impl FnOnce(&dyn Fn(u32) -> CssStyle) -> R) -> R {
@@ -99,19 +46,47 @@ pub struct CanvasPainter<'a> {
     pub dpr: f64,
 }
 
+/// A one-run line, so single runs go through the batch path.
+fn single_run(run: &GlyphRun<'_>) -> FrameLine {
+    FrameLine {
+        line: 0,
+        row: 0,
+        y: run.y,
+        height: 0.0,
+        runs: vec![TextRun { x: run.x, text: run.text.to_owned(), style: run.style }],
+    }
+}
+
 impl Painter for CanvasPainter<'_> {
-    fn dpr(&self) -> f64 {
-        self.dpr
+    fn scale(&self) -> f32 {
+        self.dpr as f32
     }
 
-    fn rect(&mut self, color: &str, x: f64, y: f64, w: f64, h: f64) {
-        self.ctx.set_fill_style_str(color);
-        self.ctx.fill_rect(x, y, w, h);
+    fn rect(&mut self, r: &Rect, color: Rgba) {
+        self.ctx.set_fill_style_str(&css(color));
+        self.ctx.fill_rect(r.x as f64, r.y as f64, r.width as f64, r.height as f64);
+    }
+
+    fn glyph_run(&mut self, run: &GlyphRun<'_>) {
+        if run.style != LABEL_STYLE {
+            self.glyph_runs(&[single_run(run)], &Default::default());
+            return;
+        }
+        let ctx = self.ctx;
+        ctx.set_fill_style_str(&css(run.color));
+        ctx.set_text_baseline("middle");
+        ctx.set_text_align(match run.align {
+            Align::Left => "left",
+            Align::Center => "center",
+            Align::Right => "right",
+        });
+        let _ = ctx.fill_text(run.text, run.x as f64, run.y as f64);
     }
 
     /// All text goes to JS in one call: one string, one number array, one font change per
-    /// font. Crossing into JS per run costs more than the drawing.
-    fn text_runs(&mut self, lines: &[FrameLine]) {
+    /// font. Crossing into JS per run costs more than the drawing. Styles come from the
+    /// page's table, not the palette.
+    fn glyph_runs(&mut self, lines: &[FrameLine], _palette: &Palette) {
         let ctx = self.ctx;
         ctx.set_text_baseline("middle");
         ctx.set_text_align("left");
@@ -157,22 +132,10 @@ impl Painter for CanvasPainter<'_> {
         ctx.set_font(self.font);
     }
 
-    fn label(&mut self, text: &str, x: f64, y: f64, align: Align, color: &str) {
-        let ctx = self.ctx;
-        ctx.set_fill_style_str(color);
-        ctx.set_text_baseline("middle");
-        ctx.set_text_align(match align {
-            Align::Left => "left",
-            Align::Center => "center",
-            Align::Right => "right",
-        });
-        let _ = ctx.fill_text(text, x, y);
-    }
-
-    fn clip(&mut self, x: f64, y: f64, w: f64, h: f64) {
+    fn clip(&mut self, r: &Rect) {
         self.ctx.save();
         self.ctx.begin_path();
-        self.ctx.rect(x, y, w, h);
+        self.ctx.rect(r.x as f64, r.y as f64, r.width as f64, r.height as f64);
         self.ctx.clip();
     }
 
@@ -180,24 +143,31 @@ impl Painter for CanvasPainter<'_> {
         self.ctx.restore();
     }
 
-    fn blocks(&mut self, blocks: &[(f64, f64, f64, f64, &str)], alpha: f64) {
-        let mut colors: Vec<&str> = Vec::new();
-        let mut ops = Vec::with_capacity(blocks.len() * 5);
-        for &(x, y, w, h, color) in blocks {
-            let index = colors.iter().position(|c| *c == color).unwrap_or_else(|| {
-                colors.push(color);
-                colors.len() - 1
-            });
-            ops.extend([x, y, w, h, index as f64]);
-        }
-        self.ctx.set_global_alpha(alpha);
-        draw_blocks(self.ctx, &ops, &colors.join("\n"));
-        self.ctx.set_global_alpha(1.0);
+    /// Block colours come from the page's style table, as the text's do.
+    fn blocks(&mut self, blocks: &[Block], alpha: f32) {
+        STYLES.with(|styles| {
+            let styles = styles.borrow();
+            let mut colors: Vec<&str> = Vec::new();
+            let mut ops = Vec::with_capacity(blocks.len() * 5);
+            for b in blocks {
+                let color = styles.get(b.style as usize).unwrap_or(&styles[0]).color.as_str();
+                let index = colors.iter().position(|c| *c == color).unwrap_or_else(|| {
+                    colors.push(color);
+                    colors.len() - 1
+                });
+                let r = &b.rect;
+                ops.extend([r.x as f64, r.y as f64, r.width as f64, r.height as f64, index as f64]);
+            }
+            self.ctx.set_global_alpha(decimal(alpha));
+            draw_blocks(self.ctx, &ops, &colors.join("\n"));
+            self.ctx.set_global_alpha(1.0);
+        });
     }
 
-    fn triangle(&mut self, color: &str, cx: f64, cy: f64, r: f64, folded: bool) {
+    fn triangle(&mut self, color: Rgba, cx: f32, cy: f32, r: f32, folded: bool) {
         let ctx = self.ctx;
-        ctx.set_fill_style_str(color);
+        let (cx, cy, r) = (cx as f64, cy as f64, r as f64);
+        ctx.set_fill_style_str(&css(color));
         ctx.begin_path();
         if folded {
             ctx.move_to(cx - r * 0.6, cy - r);
@@ -212,13 +182,14 @@ impl Painter for CanvasPainter<'_> {
         ctx.fill();
     }
 
-    fn underline(&mut self, r: &Rect, style: u8, color: &str) {
+    fn underline(&mut self, r: &Rect, style: u8, color: Rgba) {
         // Strokes on the canvas: smoother than the one-pixel steps of the default.
         let ctx = self.ctx;
         let (x0, x1) = (r.x as f64, (r.x + r.width) as f64);
         let y = (r.y + r.height) as f64 - 2.0;
+        let color = css(color);
         if style != 2 {
-            ctx.set_fill_style_str(color);
+            ctx.set_fill_style_str(&color);
             if style == 3 {
                 let mut x = x0;
                 while x < x1 {
@@ -230,7 +201,7 @@ impl Painter for CanvasPainter<'_> {
             }
             return;
         }
-        ctx.set_stroke_style_str(color);
+        ctx.set_stroke_style_str(&color);
         ctx.set_line_width(1.0);
         ctx.begin_path();
         ctx.move_to(x0, y);
@@ -439,26 +410,49 @@ impl<'a> GlPainter<'a> {
     }
 }
 
+/// The little-endian word the instance buffer holds for a colour.
+fn word(color: Rgba) -> u32 {
+    color.swap_bytes()
+}
+
 impl Painter for GlPainter<'_> {
-    fn dpr(&self) -> f64 {
-        self.dpr as f64
+    fn scale(&self) -> f32 {
+        self.dpr
     }
 
-    fn rect(&mut self, color: &str, x: f64, y: f64, w: f64, h: f64) {
+    fn rect(&mut self, r: &Rect, color: Rgba) {
         let d = self.dpr;
         // Edges on whole device pixels, as the canvas fills them.
-        let (x0, y0) = ((x as f32 * d).round(), (y as f32 * d).round());
-        let (x1, y1) = (((x + w) as f32 * d).round(), ((y + h) as f32 * d).round());
+        let (x0, y0) = ((r.x * d).round(), (r.y * d).round());
+        let (x1, y1) = (((r.x + r.width) * d).round(), ((r.y + r.height) * d).round());
         let (x1, y1) = (x1.max(x0 + 1.0), y1.max(y0 + 1.0));
-        self.quad([x0, y0, x1, y1], (x0, y0), SOLID, rgba(color));
+        self.quad([x0, y0, x1, y1], (x0, y0), SOLID, word(color));
     }
 
-    fn text_runs(&mut self, lines: &[FrameLine]) {
+    fn glyph_run(&mut self, run: &GlyphRun<'_>) {
+        if run.style != LABEL_STYLE {
+            self.glyph_runs(&[single_run(run)], &Default::default());
+            return;
+        }
+        let n = run.text.chars().count() as f32;
+        let x = match run.align {
+            Align::Left => run.x,
+            Align::Center => run.x - n * self.cw / 2.0,
+            Align::Right => run.x - n * self.cw,
+        };
+        let color = word(run.color);
+        for (i, c) in run.text.chars().enumerate() {
+            self.glyph(c, 0, x + i as f32 * self.cw, run.y, color);
+        }
+    }
+
+    /// Styles come from the page's table, not the palette.
+    fn glyph_runs(&mut self, lines: &[FrameLine], _palette: &Palette) {
         let cw = self.cw;
         style_table(|style_of| {
             let mut last_style = u32::MAX;
             let (mut variant, mut color, mut underline) = (0u8, 0u32, false);
-            let mut underline_color = String::new();
+            let mut underline_color: Rgba = 0;
             for line in lines {
                 let y = line.y + line.height / 2.0;
                 for r in &line.runs {
@@ -468,7 +462,7 @@ impl Painter for GlPainter<'_> {
                         variant = font_variant(s.font_prefix);
                         color = rgba(&s.color);
                         underline = s.underline;
-                        underline_color = s.color;
+                        underline_color = color_of(&s.color);
                     }
                     let mut x = r.x;
                     for c in r.text.chars() {
@@ -478,58 +472,45 @@ impl Painter for GlPainter<'_> {
                         x += cw;
                     }
                     if underline && !r.text.is_empty() {
-                        let uy = (line.y + line.height * 0.85) as f64;
-                        let color = underline_color.clone();
-                        self.rect(&color, r.x as f64, uy, (x - r.x) as f64, 1.0);
+                        let uy = line.y + line.height * 0.85;
+                        self.rect(&Rect { x: r.x, y: uy, width: x - r.x, height: 1.0 }, underline_color);
                     }
                 }
             }
         });
     }
 
-    fn label(&mut self, text: &str, x: f64, y: f64, align: Align, color: &str) {
-        let n = text.chars().count() as f32;
-        let x = match align {
-            Align::Left => x as f32,
-            Align::Center => x as f32 - n * self.cw / 2.0,
-            Align::Right => x as f32 - n * self.cw,
-        };
-        let color = rgba(color);
-        for (i, c) in text.chars().enumerate() {
-            self.glyph(c, 0, x + i as f32 * self.cw, y as f32, color);
-        }
-    }
-
-    fn clip(&mut self, x: f64, y: f64, w: f64, h: f64) {
-        let d = self.dpr as f64;
-        self.clip = Some([
-            (x * d).round() as f32,
-            (y * d).round() as f32,
-            ((x + w) * d).round() as f32,
-            ((y + h) * d).round() as f32,
-        ]);
+    fn clip(&mut self, r: &Rect) {
+        let d = self.dpr;
+        self.clip =
+            Some([(r.x * d).round(), (r.y * d).round(), ((r.x + r.width) * d).round(), ((r.y + r.height) * d).round()]);
     }
 
     fn unclip(&mut self) {
         self.clip = None;
     }
 
-    fn blocks(&mut self, blocks: &[(f64, f64, f64, f64, &str)], alpha: f64) {
-        for &(x, y, w, h, color) in blocks {
-            let c = rgba(color);
-            let a = ((c >> 24) as f64 * alpha) as u32;
-            let c = (c & 0x00ff_ffff) | (a << 24);
-            let d = self.dpr;
-            let (x0, y0) = ((x as f32 * d).round(), (y as f32 * d).round());
-            let (x1, y1) = ((((x + w) as f32) * d).round(), (((y + h) as f32) * d).round());
-            self.quad([x0, y0, x1.max(x0 + 1.0), y1.max(y0 + 1.0)], (x0, y0), SOLID, c);
-        }
+    /// Block colours come from the page's style table, as the text's do.
+    fn blocks(&mut self, blocks: &[Block], alpha: f32) {
+        STYLES.with(|styles| {
+            let styles = styles.borrow();
+            for b in blocks {
+                let c = rgba(&styles.get(b.style as usize).unwrap_or(&styles[0]).color);
+                let c = (c & 0x00ff_ffff) | (block_alpha(c >> 24, alpha) << 24);
+                let d = self.dpr;
+                let r = &b.rect;
+                let (x0, y0) = ((r.x * d).round(), (r.y * d).round());
+                let (x1, y1) = (((r.x + r.width) * d).round(), ((r.y + r.height) * d).round());
+                self.quad([x0, y0, x1.max(x0 + 1.0), y1.max(y0 + 1.0)], (x0, y0), SOLID, c);
+            }
+        });
     }
 
-    fn triangle(&mut self, color: &str, cx: f64, cy: f64, r: f64, folded: bool) {
+    fn triangle(&mut self, color: Rgba, cx: f32, cy: f32, r: f32, folded: bool) {
         // Device-pixel rows, as wide as the triangle at each row's middle.
         let d = self.dpr as f64;
-        let c = rgba(color);
+        let (cx, cy, r) = (cx as f64, cy as f64, r as f64);
+        let c = word(color);
         let (top, bottom) = if folded { (cy - r, cy + r) } else { (cy - r * 0.6, cy + r * 0.6) };
         let mut y = (top * d).round();
         while y < (bottom * d).round() {
@@ -550,6 +531,16 @@ impl Painter for GlPainter<'_> {
     }
 }
 
+/// `alpha` as the f64 its decimal text names, so 0.7 stays 0.7 instead of 0.699999988.
+fn decimal(alpha: f32) -> f64 {
+    alpha.to_string().parse().unwrap_or(1.0)
+}
+
+/// An alpha byte scaled by `alpha`, truncated.
+fn block_alpha(a: u32, alpha: f32) -> u32 {
+    (a as f64 * decimal(alpha)) as u32
+}
+
 #[cfg(test)]
 mod tests {
     use super::rgba;
@@ -565,5 +556,19 @@ mod tests {
         assert_eq!(bytes("rgba(10,20,30,0.5)"), [10, 20, 30, 128]);
         assert_eq!(bytes("rgb(10 20 30 / 50%)"), [10, 20, 30, 128]);
         assert_eq!(bytes("tomato"), [255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn colours_swap_between_the_word_orders() {
+        assert_eq!(super::color_of("#11223344"), 0x11223344);
+        assert_eq!(super::word(0x11223344), 0x44332211);
+        assert_eq!(super::css(0x11223344), "#11223344");
+    }
+
+    #[test]
+    fn block_alpha_matches_the_old_f64_arithmetic() {
+        for a in 0..=255u32 {
+            assert_eq!(super::block_alpha(a, 0.7), (a as f64 * 0.7) as u32, "alpha {a}");
+        }
     }
 }

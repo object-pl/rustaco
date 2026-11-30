@@ -46,6 +46,7 @@ impl TextStyle {
 /// The colours [`paint_frame`] draws with. `rustaco-syntax` builds one from a theme
 /// (`Theme::palette`).
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Palette {
     pub background: Rgba,
     pub foreground: Rgba,
@@ -98,6 +99,7 @@ impl Default for Palette {
 /// A run of text on one row: `text` starts at `x` (or ends or centres there, by `align`)
 /// and is centred vertically on `y`.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct GlyphRun<'a> {
     pub x: f32,
     pub y: f32,
@@ -115,6 +117,7 @@ pub struct GlyphRun<'a> {
 
 /// A block of the minimap.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Block {
     pub rect: Rect,
     pub style: u32,
@@ -249,6 +252,7 @@ pub fn label(p: &mut dyn Painter, text: &str, x: f32, y: f32, align: Align, colo
 
 /// What [`paint_frame`] needs besides the frame.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct Scene<'a> {
     pub frame: &'a Frame,
     pub palette: &'a Palette,
@@ -266,13 +270,33 @@ pub struct Scene<'a> {
     pub horizontal_thumb: Option<(f32, f32)>,
 }
 
+impl<'a> Scene<'a> {
+    /// A scene with the caret shown, the primary caret on line 0 and no scrollbar thumbs.
+    pub fn new(frame: &'a Frame, palette: &'a Palette, metrics: Metrics, width: f32, height: f32) -> Self {
+        Self {
+            frame,
+            palette,
+            metrics,
+            width,
+            height,
+            primary_line: 0,
+            caret_visible: true,
+            vertical_thumb: None,
+            horizontal_thumb: None,
+        }
+    }
+}
+
 /// Where in the painting order [`paint_frame_with`] calls back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Layer {
     /// After the current line band, before the text area's clip: whole-line backgrounds.
     LineBands,
     /// Clipped to the text area, before selections: guides, rulers, match highlights.
     Underlay,
+    /// Clipped to the text area, after the selections and before the text.
+    UnderText,
     /// Clipped to the text area, after the text and before the carets: underlines, brackets.
     OverText,
     /// After the gutter background, before line numbers: marks in the gutter.
@@ -308,6 +332,7 @@ pub fn paint_frame_with(p: &mut dyn Painter, scene: &Scene<'_>, extra: &mut dyn 
     for r in &frame.selections {
         p.rect(r, c.selection);
     }
+    extra(Layer::UnderText, p);
     p.glyph_runs(&frame.lines, c);
     extra(Layer::OverText, p);
     if scene.caret_visible {
@@ -433,9 +458,17 @@ mod tests {
         let text = pos(&|o| matches!(o, Op::Run(t, ..) if t == "let a = 1;"));
         let caret = pos(&|o| matches!(o, Op::Rect(_, c) if *c == p.caret));
         let unclip = pos(&|o| matches!(o, Op::Unclip));
-        let gutter = unclip + 1 + ops[unclip + 1..].iter().position(|o| matches!(o, Op::Rect(_, c) if *c == p.gutter)).unwrap();
+        let gutter =
+            unclip + 1 + ops[unclip + 1..].iter().position(|o| matches!(o, Op::Rect(_, c) if *c == p.gutter)).unwrap();
         let number = pos(&|o| matches!(o, Op::Run(t, s, ..) if t == "1" && *s == LABEL_STYLE));
-        assert!(clip < selection && selection < text && text < caret && caret < unclip && unclip < gutter && gutter < number);
+        assert!(
+            clip < selection
+                && selection < text
+                && text < caret
+                && caret < unclip
+                && unclip < gutter
+                && gutter < number
+        );
     }
 
     #[test]
@@ -453,8 +486,12 @@ mod tests {
 
     #[test]
     fn the_current_line_band_follows_the_background() {
-        let (ops, p) = scene_ops("a
-b", Selection::cursor(0), true);
+        let (ops, p) = scene_ops(
+            "a
+b",
+            Selection::cursor(0),
+            true,
+        );
         assert!(matches!(ops[1], Op::Rect(_, c) if c == p.current_line));
     }
 
@@ -497,7 +534,15 @@ b", Selection::cursor(0), true);
         paint_frame_with(&mut Recorder::default(), &scene, &mut |l, _| seen.push(l));
         assert_eq!(
             seen,
-            [Layer::LineBands, Layer::Underlay, Layer::OverText, Layer::Gutter, Layer::Overview, Layer::Top]
+            [
+                Layer::LineBands,
+                Layer::Underlay,
+                Layer::UnderText,
+                Layer::OverText,
+                Layer::Gutter,
+                Layer::Overview,
+                Layer::Top
+            ]
         );
     }
 

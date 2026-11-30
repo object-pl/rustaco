@@ -271,19 +271,19 @@ impl Theme {
                 underline: s.underline.unwrap_or(false),
             })
             .collect();
-        rustaco_view::paint::Palette {
-            background: c.background,
-            foreground: c.foreground,
-            selection: c.selection,
-            current_line: c.current_line,
-            caret: c.caret,
-            line_number: c.line_number,
-            line_number_active: c.line_number_active,
-            gutter: c.gutter,
-            scrollbar: c.scrollbar,
-            indent_guide: c.indent_guide,
-            styles,
-        }
+        let mut palette = rustaco_view::paint::Palette::default();
+        palette.background = c.background;
+        palette.foreground = c.foreground;
+        palette.selection = c.selection;
+        palette.current_line = c.current_line;
+        palette.caret = c.caret;
+        palette.line_number = c.line_number;
+        palette.line_number_active = c.line_number_active;
+        palette.gutter = c.gutter;
+        palette.scrollbar = c.scrollbar;
+        palette.indent_guide = c.indent_guide;
+        palette.styles = styles;
+        palette
     }
 
     /// One style per style id: index 0 is plain text, index `i` is `HIGHLIGHT_NAMES[i - 1]`.

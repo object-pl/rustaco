@@ -16,8 +16,9 @@ use std::time::Duration;
 pub use font::{Font, FontError};
 pub use input::key_press;
 use rustaco_core::{Document, KeyPress, Keymap, Platform, Resolved, Selection, Selections, default_keymap, word_at};
-use rustaco_syntax::{BackgroundSyntax, Colors, Highlights, Theme, by_id, themes};
-use rustaco_view::{Metrics, Plain, Rect, View};
+use rustaco_syntax::{BackgroundSyntax, Highlights, Theme, by_id, themes};
+use rustaco_view::paint::{Align, GlyphRun, Painter, Palette, Rgba, Scene};
+use rustaco_view::{Metrics, Plain, Rect, View, paint_frame};
 
 /// Mouse buttons the editor reacts to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,9 +37,7 @@ pub struct DesktopEditor {
     font: Font,
     /// Physical pixels per logical pixel.
     scale: f32,
-    theme: Theme,
-    styles: Vec<u32>,
-    colors: Colors,
+    palette: Palette,
     syntax: Option<BackgroundSyntax>,
     highlights: Option<Highlights>,
     /// What highlights were last asked for: model version and lines.
@@ -67,7 +66,6 @@ impl DesktopEditor {
         } else {
             Platform::Windows
         };
-        let theme = themes::dark();
         let mut editor = Self {
             doc,
             view,
@@ -75,9 +73,7 @@ impl DesktopEditor {
             platform,
             font,
             scale,
-            styles: Vec::new(),
-            colors: theme.colors,
-            theme,
+            palette: Palette::default(),
             syntax: None,
             highlights: None,
             asked: None,
@@ -93,9 +89,7 @@ impl DesktopEditor {
     }
 
     pub fn set_theme(&mut self, theme: Theme) {
-        self.styles = theme.style_table().iter().map(|s| s.foreground.unwrap_or(theme.colors.foreground)).collect();
-        self.colors = theme.colors;
-        self.theme = theme;
+        self.palette = theme.palette();
         self.dirty = true;
     }
 
@@ -341,63 +335,18 @@ impl DesktopEditor {
             Some(h) => self.view.layout(self.doc.model(), &selections, h),
             None => self.view.layout(self.doc.model(), &selections, &Plain),
         };
-        let mut canvas = Canvas { buffer, width, height, scale: self.scale };
-        let c = &self.colors;
-        canvas.fill(0.0, 0.0, width as f32, height as f32, c.background);
-        if let Some(band) = frame.current_line {
-            canvas.fill_rect(&band, c.current_line);
-        }
-        for r in &frame.selections {
-            canvas.fill_rect(r, c.selection);
-        }
-        let ascent = self.font.ascent;
-        for line in &frame.lines {
-            let baseline =
-                (line.y * self.scale + (line.height * self.scale - self.font.line_height) / 2.0 + ascent).round();
-            for run in &line.runs {
-                let color = self.styles.get(run.style as usize).copied().unwrap_or(c.foreground);
-                let mut x = run.x * self.scale;
-                for ch in run.text.chars() {
-                    let cells = unicode_cells(ch);
-                    canvas.glyph(&mut self.font, ch, x, baseline, color);
-                    x += self.font.advance * cells as f32;
-                }
-            }
-        }
-        for r in &frame.carets {
-            canvas.fill_rect(r, c.caret);
-        }
-        // Gutter.
-        let gutter = frame.gutter_width;
-        canvas.fill(0.0, 0.0, gutter * self.scale, height as f32, c.gutter);
-        let primary_line = self.doc.rope().char_to_line(selections.primary().head);
-        for line in frame.lines.iter().filter(|l| l.row == 0) {
-            let number = (line.line + 1).to_string();
-            let color = if line.line == primary_line { c.line_number_active } else { c.line_number };
-            let baseline =
-                (line.y * self.scale + (line.height * self.scale - self.font.line_height) / 2.0 + ascent).round();
-            let right = (gutter - 3.5 * self.view.metrics.char_width) * self.scale;
-            let mut x = right - number.len() as f32 * self.font.advance;
-            for ch in number.chars() {
-                canvas.glyph(&mut self.font, ch, x, baseline, color);
-                x += self.font.advance;
-            }
-        }
-        // Scrollbar thumb.
         let rope = self.doc.rope();
         let content = self.view.content_height(rope) as f32;
         let h = self.view.height;
-        if content > h {
+        let vertical_thumb = (content > h).then(|| {
             let thumb = (h * h / content).max(20.0);
-            let top = self.view.scroll_top() as f32 / (content - h) * (h - thumb);
-            canvas.fill(
-                (self.view.width - 10.0) * self.scale,
-                top * self.scale,
-                10.0 * self.scale,
-                thumb * self.scale,
-                c.scrollbar,
-            );
-        }
+            (self.view.scroll_top() as f32 / (content - h) * (h - thumb), thumb)
+        });
+        let mut scene = Scene::new(&frame, &self.palette, self.view.metrics, self.view.width, h);
+        scene.primary_line = rope.char_to_line(selections.primary().head);
+        scene.vertical_thumb = vertical_thumb;
+        let canvas = Canvas { buffer, width, height, scale: self.scale, clip: None };
+        paint_frame(&mut SoftPainter { canvas, font: &mut self.font }, &scene);
     }
 }
 
@@ -406,12 +355,56 @@ fn unicode_cells(c: char) -> usize {
     unicode_width::UnicodeWidthChar::width(c).unwrap_or(1).max(1)
 }
 
+/// Draws the frame into a pixel buffer: rectangles and glyphs from the system font.
+struct SoftPainter<'a, 'b> {
+    canvas: Canvas<'a>,
+    font: &'b mut Font,
+}
+
+impl Painter for SoftPainter<'_, '_> {
+    fn scale(&self) -> f32 {
+        self.canvas.scale
+    }
+
+    fn rect(&mut self, r: &Rect, color: Rgba) {
+        self.canvas.fill_rect(r, color);
+    }
+
+    fn glyph_run(&mut self, run: &GlyphRun<'_>) {
+        let scale = self.canvas.scale;
+        let baseline = (run.y * scale - self.font.line_height / 2.0 + self.font.ascent).round();
+        let cells: usize = run.text.chars().map(unicode_cells).sum();
+        let mut x = run.x * scale
+            - match run.align {
+                Align::Left => 0.0,
+                Align::Center => self.font.advance * cells as f32 / 2.0,
+                Align::Right => self.font.advance * cells as f32,
+            };
+        for ch in run.text.chars() {
+            self.canvas.glyph(self.font, ch, x, baseline, run.color);
+            x += self.font.advance * unicode_cells(ch) as f32;
+        }
+    }
+
+    fn clip(&mut self, r: &Rect) {
+        let s = self.canvas.scale;
+        let edge = |v: f32| v.max(0.0).round() as usize;
+        self.canvas.clip = Some((edge(r.x * s), edge(r.y * s), edge((r.x + r.width) * s), edge((r.y + r.height) * s)));
+    }
+
+    fn unclip(&mut self) {
+        self.canvas.clip = None;
+    }
+}
+
 /// A pixel buffer with drawing in logical coordinates.
 struct Canvas<'a> {
     buffer: &'a mut [u32],
     width: usize,
     height: usize,
     scale: f32,
+    /// Left, top, right and bottom in physical pixels.
+    clip: Option<(usize, usize, usize, usize)>,
 }
 
 impl Canvas<'_> {
@@ -420,12 +413,19 @@ impl Canvas<'_> {
         self.fill(r.x * s, r.y * s, r.width * s, r.height * s, rgba);
     }
 
+    /// The drawable area: the buffer, cut to the clip.
+    fn bounds(&self) -> (usize, usize, usize, usize) {
+        let (l, t, r, b) = self.clip.unwrap_or((0, 0, self.width, self.height));
+        (l, t, r.min(self.width), b.min(self.height))
+    }
+
     /// Fills physical pixels, blending by the colour's alpha.
     fn fill(&mut self, x: f32, y: f32, w: f32, h: f32, rgba: u32) {
-        let x0 = x.max(0.0).round() as usize;
-        let y0 = y.max(0.0).round() as usize;
-        let x1 = ((x + w).round().max(0.0) as usize).min(self.width);
-        let y1 = ((y + h).round().max(0.0) as usize).min(self.height);
+        let (left, top, right, bottom) = self.bounds();
+        let x0 = (x.max(0.0).round() as usize).max(left);
+        let y0 = (y.max(0.0).round() as usize).max(top);
+        let x1 = ((x + w).round().max(0.0) as usize).min(right);
+        let y1 = ((y + h).round().max(0.0) as usize).min(bottom);
         let alpha = rgba & 0xff;
         for row in y0..y1 {
             let line = &mut self.buffer[row * self.width..row * self.width + self.width];
@@ -441,14 +441,15 @@ impl Canvas<'_> {
         let left = x.round() as i32 + g.left;
         let top = baseline as i32 - g.top;
         let rgb = rgba >> 8;
+        let (cl, ct, cr, cb) = self.bounds();
         for gy in 0..g.height {
             let py = top + gy as i32;
-            if py < 0 || py >= self.height as i32 {
+            if py < ct as i32 || py >= cb as i32 {
                 continue;
             }
             for gx in 0..g.width {
                 let px = left + gx as i32;
-                if px < 0 || px >= self.width as i32 {
+                if px < cl as i32 || px >= cr as i32 {
                     continue;
                 }
                 let coverage = g.coverage[gy * g.width + gx] as u32;
@@ -484,5 +485,20 @@ mod tests {
         assert_eq!(blend(0x000000, 0xff8040, 255), 0xff8040);
         assert_eq!(blend(0x000000, 0xff8040, 0), 0x000000);
         assert_eq!(blend(0x000000, 0xfe8040, 128), 0x7f4020);
+    }
+
+    #[test]
+    fn rectangles_scale_blend_and_stay_inside_the_clip() {
+        let (width, height) = (8, 4);
+        let mut buffer = vec![0u32; width * height];
+        let mut canvas = Canvas { buffer: &mut buffer, width, height, scale: 2.0, clip: None };
+        // Logical 1..3 by 0..1 at scale 2 is physical columns 2..6 of rows 0..2.
+        canvas.fill_rect(&Rect { x: 1.0, y: 0.0, width: 2.0, height: 1.0 }, 0xff0000ff);
+        canvas.clip = Some((3, 0, 5, 1));
+        canvas.fill_rect(&Rect { x: 0.0, y: 0.0, width: 4.0, height: 2.0 }, 0x00ff00ff);
+        let row = |y: usize| buffer[y * width..(y + 1) * width].to_vec();
+        assert_eq!(row(0), [0, 0, 0xff0000, 0x00ff00, 0x00ff00, 0xff0000, 0, 0]);
+        assert_eq!(row(1), [0, 0, 0xff0000, 0xff0000, 0xff0000, 0xff0000, 0, 0]);
+        assert_eq!(row(2), [0; 8]);
     }
 }

@@ -24,7 +24,8 @@ use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
 
 mod lsp;
 mod paint;
-use paint::{Align, CanvasPainter, GlLayer, GlPainter, Painter};
+use paint::{CanvasPainter, GlLayer, GlPainter};
+use rustaco_view::paint::{Align, Layer, Painter, Palette, Scene, label as draw_label, paint_frame_with};
 
 /// Editor surface colours as CSS strings, from the current theme.
 #[derive(Clone)]
@@ -2486,7 +2487,9 @@ impl Editor {
 }
 
 impl Editor {
-    /// Paints a frame, back to front, through `p`.
+    /// Paints a frame, back to front, through `p`: the frame itself with
+    /// [`paint_frame_with`], and the layers the frame does not hold (decorations, find
+    /// matches, guides, rulers, brackets, the overview ruler) at the hooks.
     fn paint(&mut self, p: &mut dyn Painter, caret_visible: bool) {
         let bracket_pair = self.current_bracket_pair();
         let model = self.model.borrow();
@@ -2494,173 +2497,151 @@ impl Editor {
         let selections = self.cursors.selections();
         self.highlights.sync(&model);
         let frame = self.view.layout(&model, selections, &self.highlights);
-        let (w, h) = (self.view.width as f64, self.view.height as f64);
-        let gutter = frame.gutter_width as f64;
-        let cw = self.view.metrics.char_width as f64;
+        let (w, h) = (self.view.width, self.view.height);
         let lh = self.view.metrics.line_height as f64;
-        let fill = |p: &mut dyn Painter, color: &str, r: &Rect| {
-            p.rect(color, r.x as f64, r.y as f64, r.width as f64, r.height as f64)
-        };
+        let rope = model.rope();
 
         let chrome = CHROME.with(|c| c.borrow().clone());
-        p.rect(&chrome.background, 0.0, 0.0, w, h);
-        if let Some(band) = &frame.current_line {
-            fill(p, &chrome.current_line, band);
-        }
+        let c = paint::color_of;
+        let mut palette = Palette::default();
+        palette.background = c(&chrome.background);
+        // Text takes its colours from the page's style table; this is for the minimap
+        // fallback only.
+        palette.foreground = c(&chrome.line_number_active);
+        palette.selection = c(&chrome.selection);
+        palette.current_line = c(&chrome.current_line);
+        palette.caret = c(&chrome.caret);
+        palette.line_number = c(&chrome.line_number);
+        palette.line_number_active = c(&chrome.line_number_active);
+        palette.gutter = c(&chrome.gutter);
+        palette.scrollbar = c(&chrome.scrollbar);
+        palette.indent_guide = c(&chrome.indent_guide);
         let types: Vec<DecorationType> = DECORATION_TYPES.with(|t| t.borrow().clone());
         let type_of = |kind: u32| kind.checked_sub(FIRST_DECORATION_TYPE).and_then(|i| types.get(i as usize));
-        for (r, kind) in
-            self.view.line_bands(&model, |k| type_of(k).is_some_and(|t| t.whole_line && t.background.is_some()))
-        {
-            if let Some(bg) = type_of(kind).and_then(|t| t.background.as_ref()) {
-                fill(p, bg, &r);
-            }
-        }
+        let fill = |p: &mut dyn Painter, color: &str, r: &Rect| p.rect(r, c(color));
 
-        let minimap_width = self.view.minimap_width() as f64;
-        p.clip(gutter, 0.0, w - gutter - minimap_width, h);
-        // 1px lines at whole device pixels, so they are not blurred across two.
-        let dpr = p.dpr();
-        let snap = |x: f32| (x as f64 * dpr).floor() / dpr;
-        let one_pixel = 1.0 / dpr;
-        if self.options.guides {
-            let cursor_line = model.rope().char_to_line(selections.primary().head);
-            for g in self.view.indent_guides(&model, cursor_line) {
-                let color = if g.active { &chrome.indent_guide_active } else { &chrome.indent_guide };
-                p.rect(color, snap(g.x), g.top as f64, one_pixel, (g.bottom - g.top) as f64);
-            }
-        }
-        for x in self.view.ruler_positions(&model, &self.options.rulers) {
-            p.rect(&chrome.ruler, snap(x), 0.0, one_pixel, h);
-        }
-        let decorations = self.view.decoration_rects(&model);
-        for (r, kind) in &decorations {
-            if *kind == FIND_MATCH {
-                fill(p, &chrome.find_match, r);
-            } else if let Some(bg) = type_of(*kind).filter(|t| !t.whole_line).and_then(|t| t.background.as_ref()) {
-                fill(p, bg, r);
-            }
-        }
-        if self.options.occurrences {
-            for r in self.occurrence_rects(&model, selections) {
-                fill(p, &chrome.word_highlight, &r);
-            }
-        }
-        for r in &frame.selections {
-            fill(p, &chrome.selection, r);
-        }
-        for r in &frame.fold_ellipses {
-            let inset = Rect { y: r.y + 2.0, height: r.height - 4.0, ..*r };
-            fill(p, &chrome.word_highlight, &inset);
-            let (x, y) = ((r.x + r.width / 2.0) as f64, (r.y + r.height / 2.0) as f64);
-            p.label("\u{22ef}", x, y, Align::Center, &chrome.line_number);
-        }
-        p.text_runs(&frame.lines);
-        if self.options.render_whitespace {
-            for (x, y, _cells, tab) in self.view.whitespace_marks(&model) {
-                let mark = if tab { "\u{2192}" } else { "\u{b7}" };
-                p.label(mark, x as f64, y as f64 + lh / 2.0, Align::Left, &chrome.whitespace);
-            }
-        }
-        for (r, kind) in &decorations {
-            if *kind == COMPOSITION {
-                p.underline(r, 1, &chrome.caret);
-                continue;
-            }
-            let Some(t) = type_of(*kind).filter(|t| t.underline != 0 && !t.whole_line) else { continue };
-            p.underline(r, t.underline, &t.underline_color);
-        }
-        if let Some((open, close)) = bracket_pair {
-            for at in [open, close] {
-                for r in self.view.char_rects(&model, at) {
-                    p.outline(&chrome.bracket_match, &r);
-                }
-            }
-        }
-        if caret_visible {
-            for r in &frame.carets {
-                fill(p, &chrome.caret, r);
-            }
-        }
-        p.unclip();
-        self.sticky = frame.sticky.iter().map(|l| (l.y, l.height, l.line)).collect();
-        self.zone_rects = frame.zones.clone();
-
-        p.rect(&chrome.gutter, 0.0, 0.0, gutter, h);
-        for (y, height, kind) in self.view.gutter_marks(&model, |k| type_of(k).is_some_and(|t| t.gutter.is_some())) {
-            if let Some(color) = type_of(kind).and_then(|t| t.gutter.as_ref()) {
-                p.rect(color, 2.0, y as f64, 3.0, height as f64);
-            }
-        }
-        let rope = model.rope();
-        let primary_line = rope.char_to_line(selections.primary().head);
-        for line in frame.lines.iter().filter(|l| l.row == 0) {
-            let color = if line.line == primary_line { &chrome.line_number_active } else { &chrome.line_number };
-            let y = (line.y + line.height / 2.0) as f64;
-            p.label(&(line.line + 1).to_string(), gutter - 3.5 * cw, y, Align::Right, color);
-        }
-        for m in &frame.fold_markers {
-            let (cx, cy) = (gutter - 1.5 * cw, (m.y + m.height / 2.0) as f64);
-            p.triangle(&chrome.line_number, cx, cy, (cw * 0.35).max(3.0), m.folded);
-        }
-
-        if !frame.sticky.is_empty() {
-            let text_right = w - minimap_width;
-            let bottom = frame.sticky.iter().map(|l| l.y + l.height).fold(0.0f32, f32::max) as f64;
-            p.rect(&chrome.background, 0.0, 0.0, text_right, bottom);
-            p.clip(gutter, 0.0, text_right - gutter, bottom);
-            p.text_runs(&frame.sticky);
-            p.unclip();
-            for l in &frame.sticky {
-                let y = (l.y + l.height / 2.0) as f64;
-                p.label(&(l.line + 1).to_string(), gutter - 3.5 * cw, y, Align::Right, &chrome.line_number);
-            }
-            p.rect(&chrome.indent_guide, 0.0, bottom - 1.0, text_right, 1.0);
-        }
-        if let Some(m) = &frame.minimap {
-            p.rect(&chrome.background, m.x as f64, 0.0, m.width as f64, h);
-            STYLES.with(|styles| {
-                let styles = styles.borrow();
-                let row = (m.row_height - 0.5).max(1.0) as f64;
-                let blocks: Vec<(f64, f64, f64, f64, &str)> = m
-                    .blocks
-                    .iter()
-                    .map(|b| {
-                        let color = styles.get(b.style as usize).unwrap_or(&styles[0]).color.as_str();
-                        (b.x as f64, b.y as f64, b.width as f64, row, color)
-                    })
-                    .collect();
-                p.blocks(&blocks, 0.7);
-            });
-            fill(p, &chrome.scrollbar, &m.slider);
-        }
         // The marks are recomputed when asked (refreshOverview), not on every keystroke: with
         // thousands of search matches that would cost milliseconds per key.
         if self.overview.is_none() {
-            let marks = self.view.overview_marks(&model, h as f32, |k| {
-                k == FIND_MATCH || type_of(k).is_some_and(|t| t.overview.is_some())
-            });
+            let marks = self
+                .view
+                .overview_marks(&model, h, |k| k == FIND_MATCH || type_of(k).is_some_and(|t| t.overview.is_some()));
             self.overview = Some(marks);
         }
-        for &(y, height, kind) in self.overview.as_deref().unwrap_or_default() {
-            let color = if kind == FIND_MATCH {
-                Some(&chrome.find_match)
-            } else {
-                type_of(kind).and_then(|t| t.overview.as_ref())
-            };
-            if let Some(color) = color {
-                p.rect(color, w - 10.0, y as f64, 10.0, height as f64);
+        let decorations = self.view.decoration_rects(&model);
+        let occurrences = if self.options.occurrences { self.occurrence_rects(&model, selections) } else { Vec::new() };
+        let thumbs = (
+            self.vertical_thumb(rope).map(|(a, b)| (a as f32, b as f32)),
+            self.horizontal_thumb(rope).map(|(a, b)| (a as f32, b as f32)),
+        );
+        let mut scene = Scene::new(&frame, &palette, self.view.metrics, w, h);
+        scene.primary_line = rope.char_to_line(selections.primary().head);
+        scene.caret_visible = caret_visible;
+        scene.vertical_thumb = thumbs.0;
+        scene.horizontal_thumb = thumbs.1;
+        let this = &*self;
+        paint_frame_with(p, &scene, &mut |layer, p| match layer {
+            Layer::LineBands => {
+                for (r, kind) in
+                    this.view.line_bands(&model, |k| type_of(k).is_some_and(|t| t.whole_line && t.background.is_some()))
+                {
+                    if let Some(bg) = type_of(kind).and_then(|t| t.background.as_ref()) {
+                        fill(p, bg, &r);
+                    }
+                }
             }
-        }
-        if let Some((top, thumb)) = self.vertical_thumb(rope) {
-            p.rect(&chrome.scrollbar, w - 10.0, top, 10.0, thumb);
-        }
-        if let Some((left, thumb)) = self.horizontal_thumb(rope) {
-            p.rect(&chrome.scrollbar, left, h - 10.0, thumb, 10.0);
-        }
-        if let Some(r) = self.text_drag.as_ref().and_then(|d| d.1).and_then(|p| self.view.position_rect(rope, p)) {
-            fill(p, &chrome.caret, &r);
-        }
+            Layer::Underlay => {
+                // 1px lines at whole device pixels, so they are not blurred across two.
+                let dpr = p.scale() as f64;
+                let snap = |x: f32| ((x as f64 * dpr).floor() / dpr) as f32;
+                let one_pixel = (1.0 / dpr) as f32;
+                if this.options.guides {
+                    let cursor_line = rope.char_to_line(selections.primary().head);
+                    for g in this.view.indent_guides(&model, cursor_line) {
+                        let color = if g.active { &chrome.indent_guide_active } else { &chrome.indent_guide };
+                        let r = Rect { x: snap(g.x), y: g.top, width: one_pixel, height: g.bottom - g.top };
+                        fill(p, color, &r);
+                    }
+                }
+                for x in this.view.ruler_positions(&model, &this.options.rulers) {
+                    fill(p, &chrome.ruler, &Rect { x: snap(x), y: 0.0, width: one_pixel, height: h });
+                }
+                for (r, kind) in &decorations {
+                    if *kind == FIND_MATCH {
+                        fill(p, &chrome.find_match, r);
+                    } else if let Some(bg) =
+                        type_of(*kind).filter(|t| !t.whole_line).and_then(|t| t.background.as_ref())
+                    {
+                        fill(p, bg, r);
+                    }
+                }
+                for r in &occurrences {
+                    fill(p, &chrome.word_highlight, r);
+                }
+            }
+            Layer::UnderText => {
+                for r in &frame.fold_ellipses {
+                    let inset = Rect { y: r.y + 2.0, height: r.height - 4.0, ..*r };
+                    fill(p, &chrome.word_highlight, &inset);
+                    let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+                    draw_label(p, "\u{22ef}", x, y, Align::Center, c(&chrome.line_number));
+                }
+            }
+            Layer::OverText => {
+                if this.options.render_whitespace {
+                    for (x, y, _cells, tab) in this.view.whitespace_marks(&model) {
+                        let mark = if tab { "\u{2192}" } else { "\u{b7}" };
+                        draw_label(p, mark, x, (y as f64 + lh / 2.0) as f32, Align::Left, c(&chrome.whitespace));
+                    }
+                }
+                for (r, kind) in &decorations {
+                    if *kind == COMPOSITION {
+                        p.underline(r, 1, c(&chrome.caret));
+                        continue;
+                    }
+                    let Some(t) = type_of(*kind).filter(|t| t.underline != 0 && !t.whole_line) else { continue };
+                    p.underline(r, t.underline, c(&t.underline_color));
+                }
+                if let Some((open, close)) = bracket_pair {
+                    for at in [open, close] {
+                        for r in this.view.char_rects(&model, at) {
+                            p.outline(c(&chrome.bracket_match), &r);
+                        }
+                    }
+                }
+            }
+            Layer::Gutter => {
+                for (y, height, kind) in
+                    this.view.gutter_marks(&model, |k| type_of(k).is_some_and(|t| t.gutter.is_some()))
+                {
+                    if let Some(color) = type_of(kind).and_then(|t| t.gutter.as_ref()) {
+                        fill(p, color, &Rect { x: 2.0, y, width: 3.0, height });
+                    }
+                }
+            }
+            Layer::Overview => {
+                for &(y, height, kind) in this.overview.as_deref().unwrap_or_default() {
+                    let color = if kind == FIND_MATCH {
+                        Some(&chrome.find_match)
+                    } else {
+                        type_of(kind).and_then(|t| t.overview.as_ref())
+                    };
+                    if let Some(color) = color {
+                        fill(p, color, &Rect { x: w - 10.0, y, width: 10.0, height });
+                    }
+                }
+            }
+            Layer::Top => {
+                if let Some(r) =
+                    this.text_drag.as_ref().and_then(|d| d.1).and_then(|pos| this.view.position_rect(rope, pos))
+                {
+                    fill(p, &chrome.caret, &r);
+                }
+            }
+            _ => {}
+        });
+        self.sticky = frame.sticky.iter().map(|l| (l.y, l.height, l.line)).collect();
+        self.zone_rects = frame.zones.clone();
 
         // Carets are laid out in selection order, but off-screen ones are skipped.
         let visible = self.view.visible_lines(rope);
