@@ -26,8 +26,10 @@ The public surface frozen in 1.0.0, with the decisions taken in the review of 20
 
 ## Release checklist
 
+All five steps were done on 2026-11-23: the crates are on crates.io (1.0.0, and 0.4.0 for `rustaco-desktop`), `rustaco` 1.0.0 is on npm, tag `v1.0.0`.
+
 1. Settle the items above.
-2. `keywords` and `categories` in the crate manifests (`repository` points at github.com/object-pl/rustaco; `homepage` would repeat it). Done.
+2. `keywords` and `categories` in the crate manifests (`repository` points at https://github.com/object-pl/rustaco; `homepage` would repeat it). Done.
 3. `cargo publish --dry-run` for each crate in dependency order: core, view, lsp, syntax, desktop.
 4. `scripts/pack-web.sh`, then `npm publish target/npm/rustaco-<version>.tgz`.
 5. Tag the release and attach `docs/performance.md` with the Monaco comparison.

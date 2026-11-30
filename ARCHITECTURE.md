@@ -4,15 +4,15 @@
 
 | Crate | Status | Contents |
 |---|---|---|
-| `rustaco-core` | v0 | `TextModel` (rope buffer, version, undo history, change log) shared by several editors, per-editor `Cursors`, editing commands through `Editor`, `Document` for the single-editor case. Multi-cursor selections, change sets, undo grouping, word movement, clipboard, edit events. The diff and what a diff view needs from it (`diff_view`: marks, fillers, stepping, revert edits, collapsible stretches). No UI, no I/O, builds for `wasm32-unknown-unknown`. |
-| `rustaco-view` | v0 | Renderer-agnostic layout: viewport, scrolling, visual columns with tabs and wide chars, hit testing, display list (text runs, carets, selection rects). Lays out visible lines and visible columns only. The markdown of hover cards (`markdown`). |
-| `rustaco-web` | v0 | `wasm-bindgen` frontend, without tree-sitter. Frames are painted through a `Painter` trait (`src/paint.rs`) with two backends: WebGL2, the default, where Rust turns the whole frame (rectangles and glyphs from an atlas texture, back to front) into one buffer that JS reads from WASM memory and draws with one call, and the 2D canvas, used without WebGL2 or after the context is lost. `web/rustaco.js` forwards DOM events (keyboard through a hidden `textarea`, so IME and dead keys work), loads language modules and passes edits and highlights between them and the editor. |
-| `rustaco-syntax` | v0 | Language catalog (detection, comment and bracket configuration) and themes in the TextMate scope model, always available; VS Code theme files behind `vscode-theme`. Behind the `engine` feature: incremental tree-sitter parsing driven by `EditEvent`, resumable parsing within a time budget, highlighting of requested lines, 18 grammars. |
-| `rustaco-syntax-wasm` | v0 | Browser language module: one WASM file per language pack, loaded on first use. In the worker it is a language server (`LanguageServer`, an `LspServer` around `rustaco_syntax::SyntaxService`); on the main thread, without workers, the same engine is called directly (`Highlighter`), taking edits and returning highlights as plain data. |
-| `rustaco-lsp` | v0 | LSP client over any byte streams (a server's stdio): handshake with position encoding negotiation, incremental sync from edit events, every editor feature's request mapped to char offsets. The client's protocol is `Session` (no I/O); `LspClient` runs it over a blocking connection on the desktop, and the browser runs it in the editor's wasm (`LspSession`), with `web/lsp.js` carrying the strings and registering providers. The server side: the `LanguageService` trait (every feature in char offsets, defaults answering nothing) and `LspServer`, which serves an implementation without doing I/O itself (`handle_json` for a worker, `serve_stdio` for a program). |
-| diff | v0 | `rustaco_core::diff` (Myers line diff with a char-level pass, moves, a time budget) and `web/diff.js` (side-by-side and inline views). |
+| `rustaco-core` | 1.0 | `TextModel` (rope buffer, version, undo history, change log) shared by several editors, per-editor `Cursors`, editing commands through `Editor`, `Document` for the single-editor case. Multi-cursor selections, change sets, undo grouping, word movement, clipboard, edit events. The diff and what a diff view needs from it (`diff_view`: marks, fillers, stepping, revert edits, collapsible stretches). No UI, no I/O, builds for `wasm32-unknown-unknown`. |
+| `rustaco-view` | 1.0 | Renderer-agnostic layout: viewport, scrolling, visual columns with tabs and wide chars, hit testing, display list (text runs, carets, selection rects). Lays out visible lines and visible columns only. The markdown of hover cards (`markdown`). |
+| `rustaco-web` | internal | `wasm-bindgen` frontend, without tree-sitter. Frames are painted through a `Painter` trait (`src/paint.rs`) with two backends: WebGL2, the default, where Rust turns the whole frame (rectangles and glyphs from an atlas texture, back to front) into one buffer that JS reads from WASM memory and draws with one call, and the 2D canvas, used without WebGL2 or after the context is lost. `web/rustaco.js` forwards DOM events (keyboard through a hidden `textarea`, so IME and dead keys work), loads language modules and passes edits and highlights between them and the editor. |
+| `rustaco-syntax` | 1.0 | Language catalog (detection, comment and bracket configuration) and themes in the TextMate scope model, always available; VS Code theme files behind `vscode-theme`. Behind the `engine` feature: incremental tree-sitter parsing driven by `EditEvent`, resumable parsing within a time budget, highlighting of requested lines, 17 tree-sitter grammars; SQL, Kotlin and Dockerfile go through the TextMate tokenizer (feature `textmate`). |
+| `rustaco-syntax-wasm` | internal | Browser language module: one WASM file per language pack, loaded on first use. In the worker it is a language server (`LanguageServer`, an `LspServer` around `rustaco_syntax::SyntaxService`); on the main thread, without workers, the same engine is called directly (`Highlighter`), taking edits and returning highlights as plain data. |
+| `rustaco-lsp` | 1.0 | LSP client over any byte streams (a server's stdio): handshake with position encoding negotiation, incremental sync from edit events, every editor feature's request mapped to char offsets. The client's protocol is `Session` (no I/O); `LspClient` runs it over a blocking connection on the desktop, and the browser runs it in the editor's wasm (`LspSession`), with `web/lsp.js` carrying the strings and registering providers. The server side: the `LanguageService` trait (every feature in char offsets, defaults answering nothing) and `LspServer`, which serves an implementation without doing I/O itself (`handle_json` for a worker, `serve_stdio` for a program). |
+| diff | 1.0 (in `rustaco-core`) | `rustaco_core::diff` (Myers line diff with a char-level pass, moves, a time budget) and `web/diff.js` (side-by-side and inline views). |
 | `rustaco-markdown` | later | Markdown rendering, postponed until after the first release. |
-| `rustaco-desktop` | v0 | Native frontend: `winit` events, the same `Frame` drawn in software into a pixel buffer with glyphs from a system monospace font (`fontdb`, `fontdue`), clipboard through `arboard`, IME through winit, highlighting on a background thread. `examples/editor.rs` opens and saves files and talks to an LSP server. |
+| `rustaco-desktop` | 0.4 | Native frontend: `winit` events, the same `Frame` drawn in software into a pixel buffer with glyphs from a system monospace font (`fontdb`, `fontdue`), clipboard through `arboard`, IME through winit, highlighting on a background thread. `examples/editor.rs` opens and saves files and talks to an LSP server. |
 
 ## Rules for the core
 
@@ -26,7 +26,7 @@
 
 ## Rules for the view
 
-- Vertical geometry goes through `View::line_top` and `View::line_at_y` only. Lines have one height today. Markdown headings, diff filler blocks and inline widgets need per-line heights and blocks between lines; they will be added behind these two functions as a height map with prefix sums, without touching frontends.
+- Vertical geometry goes through `View::line_top` and `View::line_at_y` only. Each line has its own height in a `HeightMap` with prefix sums (wrapped lines take several rows, folded lines none, view zones add blocks between lines); diff filler blocks and inline widgets use it. Frontends call only these two functions.
 - Frontends draw a `Frame` and never measure text or walk the rope.
 
 ## Syntax highlighting in the browser
@@ -52,15 +52,13 @@ Measured in Chromium with the release WASM build on a 1,000,000-line file (54 MB
 
 Budgets (checked by `scripts/check-size.sh`): the editor module under 1 MB gzipped (now 368 KB with the LSP client), each language module under 700 KB gzipped. SQL's tree-sitter grammar compiles to 1.2 MB and is left out of the browser build.
 
-LSP will run outside the input path.
-
 ## Known gaps
 
-- Cursor movement steps by Unicode scalar, not grapheme cluster. Emoji with ZWJ and combining marks need `unicode-segmentation`.
 - Goal columns for vertical movement count chars, not visual cells.
 - Wide chars are positioned at two cells; a glyph wider or narrower than its cells overlaps or leaves a gap, but the text after it stays on the grid.
-- Missing editing features: line operations (move, duplicate, comment), find/replace, auto-closing brackets, outdent (Shift+Tab), word wrap, folding.
-- The web frontend has no draggable scrollbar, no mouse auto-scroll outside the canvas and no accessibility layer for screen readers yet.
+- Text is a fixed cell grid: no proportional fonts, ligatures or per-cluster measurement in `rustaco-view`.
+- `rustaco-desktop` draws in software with `fontdue`: no shaping, bold or italic faces, font fallback or AccessKit, and no gutter UI beyond line numbers, no minimap, find widget or completion list. IME was not tried with a real input method, and macOS and Linux were not tried (see the phase 11 summary in ROADMAP.md).
+- The browser's screen reader mirror (a textarea holding the caret's line) has not been checked manually with NVDA or VoiceOver.
 
 ## Licensing rules
 
