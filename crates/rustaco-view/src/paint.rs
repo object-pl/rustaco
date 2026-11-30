@@ -505,8 +505,10 @@ b",
 
     #[test]
     fn runs_use_palette_styles_and_fall_back_to_the_foreground() {
-        let mut p = Palette::default();
-        p.styles = vec![TextStyle::plain(1), TextStyle { bold: true, ..TextStyle::plain(2) }];
+        let p = Palette {
+            styles: vec![TextStyle::plain(1), TextStyle { bold: true, ..TextStyle::plain(2) }],
+            ..Palette::default()
+        };
         assert_eq!(p.style(1).color, 2);
         assert_eq!(p.style(9).color, p.foreground);
         assert!(p.style(INLAY_STYLE).italic);
