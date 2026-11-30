@@ -256,6 +256,36 @@ impl Theme {
         Style::default()
     }
 
+    /// The colours and the style table as [`rustaco_view::paint::Palette`], what
+    /// `rustaco_view::paint_frame` draws with. A style without a foreground takes the
+    /// editor's. Needs no feature: it works without the parsing engine.
+    pub fn palette(&self) -> rustaco_view::paint::Palette {
+        let c = &self.colors;
+        let styles = self
+            .style_table()
+            .iter()
+            .map(|s| rustaco_view::paint::TextStyle {
+                color: s.foreground.unwrap_or(c.foreground),
+                bold: s.bold.unwrap_or(false),
+                italic: s.italic.unwrap_or(false),
+                underline: s.underline.unwrap_or(false),
+            })
+            .collect();
+        rustaco_view::paint::Palette {
+            background: c.background,
+            foreground: c.foreground,
+            selection: c.selection,
+            current_line: c.current_line,
+            caret: c.caret,
+            line_number: c.line_number,
+            line_number_active: c.line_number_active,
+            gutter: c.gutter,
+            scrollbar: c.scrollbar,
+            indent_guide: c.indent_guide,
+            styles,
+        }
+    }
+
     /// One style per style id: index 0 is plain text, index `i` is `HIGHLIGHT_NAMES[i - 1]`.
     pub fn style_table(&self) -> Vec<Style> {
         std::iter::once(Style::default())
@@ -320,6 +350,21 @@ mod tests {
         assert_eq!(doc.italic, Some(true), "italic inherited from the less specific rule");
         assert_eq!(theme.resolve(&["keyword.control"]).foreground, Some(0x569cd6ff));
         assert_eq!(theme.resolve(&["keywordx"]), Style::default());
+    }
+
+    #[test]
+    fn the_palette_carries_colours_and_styles() {
+        let mut keyword = rule("keyword", 0x569cd6ff);
+        keyword.style.bold = Some(true);
+        let theme = Theme { rules: vec![keyword], colors: Colors::LIGHT };
+        let palette = theme.palette();
+        assert_eq!(palette.background, 0xffffffff);
+        assert_eq!(palette.caret, Colors::LIGHT.caret);
+        assert_eq!(palette.styles.len(), theme.style_table().len());
+        // Plain text takes the editor's foreground.
+        assert_eq!(palette.styles[0].color, Colors::LIGHT.foreground);
+        let keyword_style = palette.style(style_for_capture("keyword"));
+        assert_eq!((keyword_style.color, keyword_style.bold), (0x569cd6ff, true));
     }
 
     #[test]

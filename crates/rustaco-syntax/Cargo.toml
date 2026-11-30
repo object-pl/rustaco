@@ -11,7 +11,7 @@ rust-version.workspace = true
 
 [dependencies]
 rustaco-core.workspace = true
-rustaco-view = { workspace = true, optional = true }
+rustaco-view.workspace = true
 rustaco-lsp = { workspace = true, optional = true }
 tree-sitter = { version = "0.27", default-features = false, optional = true }
 fancy-regex = { version = "0.20", optional = true }
@@ -45,7 +45,7 @@ all-languages = [
 # which is all the browser editor bundle needs; parsing runs in separate language modules.
 engine = ["highlighting", "dep:tree-sitter", "dep:ropey"]
 # Highlight spans, the `Engine` interface and the Mermaid tokenizer, which needs no grammar.
-highlighting = ["dep:rustaco-view"]
+highlighting = []
 # `Theme::from_vscode`: VS Code theme files.
 vscode-theme = ["dep:serde_json"]
 # `SyntaxService`: the languages compiled in, served as a language server.

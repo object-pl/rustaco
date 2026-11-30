@@ -16,10 +16,12 @@
 mod folding;
 mod heights;
 pub mod markdown;
+pub mod paint;
 mod wrap;
 
 pub use folding::{FoldMarker, indent_fold_ranges};
 pub use heights::HeightMap;
+pub use paint::{Painter, paint_frame, paint_frame_with};
 pub use wrap::{LineRows, wrap_line, wrap_slice};
 
 use std::ops::Range;
