@@ -12,6 +12,7 @@ rust-version.workspace = true
 [dependencies]
 rustaco-core.workspace = true
 rustaco-view.workspace = true
+rustaco-input.workspace = true
 rustaco-syntax = { workspace = true, features = ["engine", "all-languages"] }
 winit = "0.30"
 fontdue = "0.9"

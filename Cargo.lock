@@ -1602,12 +1602,21 @@ dependencies = [
  "fontdb",
  "fontdue",
  "rustaco-core",
+ "rustaco-input",
  "rustaco-lsp",
  "rustaco-syntax",
  "rustaco-view",
  "softbuffer",
  "unicode-width",
  "winit",
+]
+
+[[package]]
+name = "rustaco-input"
+version = "0.1.0"
+dependencies = [
+ "rustaco-core",
+ "rustaco-view",
 ]
 
 [[package]]

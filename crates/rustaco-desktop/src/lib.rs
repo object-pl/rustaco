@@ -10,30 +10,25 @@
 mod font;
 mod input;
 
-use std::collections::HashMap;
-use std::time::Duration;
+use std::time::Instant;
 
 pub use font::{Font, FontError};
 pub use input::key_press;
-use rustaco_core::{Document, KeyPress, Keymap, Platform, Resolved, Selection, Selections, default_keymap, word_at};
+use rustaco_core::{Document, KeyPress};
+pub use rustaco_input::Button;
+use rustaco_input::{
+    InputController, KeyEvent, Modifiers, PointerEvent, PointerKind, Response, WheelEvent, host_platform,
+};
 use rustaco_syntax::{BackgroundSyntax, Highlights, Theme, by_id, themes};
 use rustaco_view::paint::{Align, GlyphRun, Painter, Palette, Rgba, Scene};
 use rustaco_view::{Metrics, Plain, Rect, View, paint_frame};
-
-/// Mouse buttons the editor reacts to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Button {
-    Left,
-    Middle,
-    Right,
-}
 
 /// An editor surface: text, cursors, view and highlighting, drawn into a buffer.
 pub struct DesktopEditor {
     pub doc: Document,
     pub view: View,
-    keymap: Keymap,
-    platform: Platform,
+    input: InputController,
+    epoch: Instant,
     font: Font,
     /// Physical pixels per logical pixel.
     scale: f32,
@@ -43,10 +38,6 @@ pub struct DesktopEditor {
     /// What highlights were last asked for: model version and lines.
     asked: Option<(u64, std::ops::Range<usize>)>,
     clipboard: Option<arboard::Clipboard>,
-    drag: Option<usize>,
-    last_click: Option<(std::time::Instant, usize, u32)>,
-    /// Chars of the IME preedit text in the document.
-    preedit: usize,
     /// Set when something changed that needs a new frame.
     pub dirty: bool,
 }
@@ -59,18 +50,11 @@ impl DesktopEditor {
         let doc = Document::new(text);
         let metrics = Metrics::new(font.advance / scale, font.line_height / scale);
         let view = View::new(metrics, width, height);
-        let platform = if cfg!(target_os = "macos") {
-            Platform::Mac
-        } else if cfg!(target_os = "linux") {
-            Platform::Linux
-        } else {
-            Platform::Windows
-        };
         let mut editor = Self {
             doc,
             view,
-            keymap: default_keymap(platform),
-            platform,
+            input: InputController::new(host_platform()),
+            epoch: Instant::now(),
             font,
             scale,
             palette: Palette::default(),
@@ -78,9 +62,6 @@ impl DesktopEditor {
             highlights: None,
             asked: None,
             clipboard: arboard::Clipboard::new().ok(),
-            drag: None,
-            last_click: None,
-            preedit: 0,
             dirty: true,
         };
         editor.set_theme(themes::dark());
@@ -119,181 +100,102 @@ impl DesktopEditor {
     /// A key went down. `text` is what it types, if anything (none with Ctrl or Cmd held).
     /// Returns whether the editor used it.
     pub fn key_down(&mut self, press: KeyPress, text: Option<&str>) -> bool {
-        let clipboard_key = if self.platform == Platform::Mac { press.meta } else { press.ctrl };
-        if clipboard_key && !press.alt && !press.shift {
-            match press.key.as_str() {
-                "c" => return self.copy(),
-                "x" => return self.cut(),
-                "v" => return self.paste(),
-                _ => {}
-            }
-        }
-        let context = HashMap::from([
-            ("editorHasSelection".to_owned(), self.doc.selections().iter().any(|s| !s.is_empty())),
-            ("editorHasMultipleSelections".to_owned(), self.doc.selections().len() > 1),
-            ("editorTextFocus".to_owned(), true),
-            ("inSnippetMode".to_owned(), self.doc.editor().snippet().is_some()),
-        ]);
-        match self.keymap.resolve(&press, &context) {
-            Resolved::Command(command) => {
-                self.run_command(&command);
-                true
-            }
-            Resolved::Pending => true,
-            Resolved::Unbound => match text {
-                Some(t) if !t.is_empty() && !t.chars().any(char::is_control) => {
-                    self.insert_text(t);
-                    true
-                }
-                _ => false,
-            },
-        }
+        let event = KeyEvent { key: press.key.clone(), modifiers: press.into(), text: text.map(str::to_owned) };
+        let response = self.input.key_down(&mut self.doc, &mut self.view, &event);
+        self.finish(response)
     }
 
     /// Runs a command by id; page moves and vertical moves go through the view so they step
     /// over folds and wrapped rows.
     pub fn run_command(&mut self, command: &str) -> bool {
-        self.view.sync(self.doc.model());
-        let page = self.view.page_rows() as isize;
-        let vertical = match command {
-            "cursorUp" => Some((-1, false)),
-            "cursorUpSelect" => Some((-1, true)),
-            "cursorDown" => Some((1, false)),
-            "cursorDownSelect" => Some((1, true)),
-            "cursorPageUp" => Some((-page, false)),
-            "cursorPageUpSelect" => Some((-page, true)),
-            "cursorPageDown" => Some((page, false)),
-            "cursorPageDownSelect" => Some((page, true)),
-            _ => None,
-        };
-        let handled = match vertical {
-            Some((lines, extend)) => {
-                let rope = self.doc.rope().clone();
-                let targets: Vec<(usize, Option<usize>)> = self
-                    .doc
-                    .selections()
-                    .iter()
-                    .map(|s| self.view.vertical_target(&rope, s.head, s.goal_column, lines))
-                    .collect();
-                let mut it = targets.into_iter();
-                self.doc.editor().move_heads(extend, |_, s| it.next().unwrap_or((s.head, s.goal_column)));
-                true
-            }
-            None => self.doc.editor().run(command),
-        };
-        self.after_edit();
+        let handled = self.input.run_command(&mut self.doc, &mut self.view, command);
+        self.dirty = true;
         handled
     }
 
     /// Types `text` at every cursor (one char goes through auto-closing pairs).
     pub fn insert_text(&mut self, text: &str) {
-        let mut chars = text.chars();
-        match (chars.next(), chars.next()) {
-            (Some(c), None) => self.doc.editor().type_char(c),
-            (Some(_), Some(_)) => self.doc.insert(text),
-            _ => return,
-        }
-        self.after_edit();
+        self.input.insert_text(&mut self.doc, &mut self.view, text);
+        self.dirty = true;
     }
 
     /// IME composition text so far (empty when it was cancelled).
     pub fn ime_preedit(&mut self, text: &str) {
-        let before = self.preedit;
-        self.doc.editor().compose(before, text);
-        self.preedit = text.chars().count();
-        self.after_edit();
+        self.input.ime_preedit(&mut self.doc, &mut self.view, text);
+        self.dirty = true;
     }
 
     /// IME committed `text`, replacing the composition.
     pub fn ime_commit(&mut self, text: &str) {
-        let before = self.preedit;
-        self.doc.editor().compose(before, text);
-        self.preedit = 0;
-        self.after_edit();
-    }
-
-    fn after_edit(&mut self) {
-        let head = self.doc.selections().primary().head;
-        self.view.sync(self.doc.model());
-        self.view.reveal(self.doc.rope(), head);
+        self.input.ime_commit(&mut self.doc, &mut self.view, text);
         self.dirty = true;
     }
 
+    /// Takes what the input controller asked for: copied text goes to the clipboard, a paste
+    /// is read from it.
+    fn finish(&mut self, response: Response) -> bool {
+        if let Some(text) = response.copy {
+            if let Some(c) = self.clipboard.as_mut() {
+                let _ = c.set_text(text);
+            }
+        }
+        if response.paste {
+            self.paste();
+        }
+        if response.redraw {
+            self.dirty = true;
+        }
+        response.handled
+    }
+
     pub fn copy(&mut self) -> bool {
-        let text = self.doc.editor().copy();
+        let text = self.input.copy(&mut self.doc);
         self.clipboard.as_mut().is_some_and(|c| c.set_text(text).is_ok())
     }
 
     pub fn cut(&mut self) -> bool {
-        let text = self.doc.editor().cut();
-        let ok = self.clipboard.as_mut().is_some_and(|c| c.set_text(text).is_ok());
-        self.after_edit();
-        ok
+        let text = self.input.cut(&mut self.doc, &mut self.view);
+        self.dirty = true;
+        self.clipboard.as_mut().is_some_and(|c| c.set_text(text).is_ok())
     }
 
     pub fn paste(&mut self) -> bool {
         let Some(text) = self.clipboard.as_mut().and_then(|c| c.get_text().ok()) else { return false };
-        self.doc.editor().paste(&text);
-        self.after_edit();
+        self.input.paste(&mut self.doc, &mut self.view, &text);
+        self.dirty = true;
         true
+    }
+
+    fn pointer(&mut self, kind: PointerKind, x: f32, y: f32, modifiers: Modifiers) {
+        let event = PointerEvent { kind, x, y, modifiers, time: self.epoch.elapsed() };
+        let response = self.input.pointer(&mut self.doc, &mut self.view, event);
+        self.finish(response);
     }
 
     /// Mouse button down at a point in logical pixels. Double click selects a word, triple a
     /// line; Shift extends, Alt adds a cursor.
     pub fn mouse_down(&mut self, x: f32, y: f32, button: Button, shift: bool, alt: bool) {
-        if button != Button::Left {
-            return;
-        }
-        self.view.sync(self.doc.model());
-        let pos = self.view.hit_test(self.doc.rope(), x, y);
-        let now = std::time::Instant::now();
-        let clicks = match self.last_click {
-            Some((t, p, n)) if now.duration_since(t) < Duration::from_millis(400) && p == pos => n % 3 + 1,
-            _ => 1,
-        };
-        self.last_click = Some((now, pos, clicks));
-        let rope = self.doc.rope().clone();
-        let selection = match clicks {
-            2 => {
-                let (a, b) = word_at(&rope, pos);
-                Selection::new(a, b)
-            }
-            3 => {
-                let line = rope.char_to_line(pos);
-                Selection::new(rope.line_to_char(line), rope.line_to_char((line + 1).min(rope.len_lines())))
-            }
-            _ if shift => Selection::new(self.doc.selections().primary().anchor, pos),
-            _ => Selection::cursor(pos),
-        };
-        if alt {
-            let mut ranges = self.doc.selections().as_slice().to_vec();
-            ranges.push(selection);
-            let primary = ranges.len() - 1;
-            self.doc.set_selections(Selections::new(ranges, primary));
-        } else {
-            self.doc.set_selections(Selections::single(selection));
-        }
-        self.drag = Some(self.doc.selections().primary().anchor);
-        self.dirty = true;
+        self.pointer(PointerKind::Down(button), x, y, Modifiers { shift, alt, ..Modifiers::NONE });
     }
 
     pub fn mouse_move(&mut self, x: f32, y: f32) {
-        let Some(anchor) = self.drag else { return };
-        let pos = self.view.hit_test(self.doc.rope(), x, y);
-        self.doc.set_selections(Selections::single(Selection::new(anchor, pos)));
-        self.dirty = true;
+        self.pointer(PointerKind::Move, x, y, Modifiers::NONE);
     }
 
     pub fn mouse_up(&mut self) {
-        self.drag = None;
+        self.pointer(PointerKind::Up(Button::Left), 0.0, 0.0, Modifiers::NONE);
     }
 
     /// Scrolls by logical pixels.
     pub fn wheel(&mut self, dx: f32, dy: f32) {
-        self.view.sync(self.doc.model());
-        let rope = self.doc.rope().clone();
-        self.view.scroll_by(&rope, dx, dy as f64);
-        self.dirty = true;
+        let response = self.input.wheel(&mut self.doc, &mut self.view, WheelEvent { dx, dy });
+        self.finish(response);
+    }
+
+    /// The input controller, for touch, IME surrounding text and handles: pass it
+    /// `self.doc` and `self.view`.
+    pub fn input(&mut self) -> &mut InputController {
+        &mut self.input
     }
 
     /// Where the primary caret is, in logical pixels: for placing the IME candidate window.
