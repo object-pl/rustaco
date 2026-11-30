@@ -185,10 +185,7 @@ impl InputController {
             .map_or(0, |c| c.len());
         self.set_preedit(preedit);
         self.reveal(doc, view);
-        let mut response = Response::default();
-        response.handled = true;
-        response.redraw = true;
-        response
+        Response { handled: true, redraw: true, ..Response::default() }
     }
 }
 

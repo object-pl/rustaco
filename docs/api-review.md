@@ -24,6 +24,15 @@ The public surface frozen in 1.0.0, with the decisions taken in the review of 20
 | `rustaco-desktop` | `DesktopEditor` | Young: no gutter UI beyond line numbers, no widgets. Stays 0.x (0.4.0 next to the others' 1.0.0) while the native frontend is on hold. |
 | `rustaco-web`, `rustaco-syntax-wasm` | built into the npm package | Not published to crates.io; internal to the npm package. |
 
+## Additions after 1.0
+
+All additive, nothing in the frozen API changed.
+
+- `rustaco-view::paint`: `Painter`, `GlyphRun`, `Block`, `Palette`, `TextStyle`, `Scene`, `Layer`, `paint_frame`, `paint_frame_with`, `label`. `Palette`, `Scene`, `GlyphRun`, `Block` and `Layer` are `#[non_exhaustive]`, so they can grow; build a palette from `Palette::default()` or `Theme::palette()`, a scene with `Scene::new`.
+- `rustaco-syntax`: `Theme::palette()`. `rustaco-view` is now a normal dependency instead of an optional one, so the no-engine build (`default-features = false`) gets `Palette` and the theme tables with it; `highlighting` stays as an empty feature name.
+- New crate `rustaco-input`, 0.1.0, MIT, same repository: the surface is `InputController`, the event types in `event`, `touch`, `ime` and `access`. It stays 0.x until a frontend other than the desktop one has used it.
+- `rustaco-desktop` keeps its API; `Button` is now re-exported from `rustaco-input`, and `DesktopEditor::input()` gives access to touch and IME surrounding text.
+
 ## Release checklist
 
 All five steps were done on 2026-11-23: the crates are on crates.io (1.0.0, and 0.4.0 for `rustaco-desktop`), `rustaco` 1.0.0 is on npm, tag `v1.0.0`.
