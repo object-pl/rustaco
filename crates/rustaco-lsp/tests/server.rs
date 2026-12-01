@@ -123,6 +123,7 @@ impl LanguageService for Words {
             .map(|w| {
                 let mut item = CompletionItem::new(w);
                 item.kind = Some(1);
+                item.additional_edits = vec![rustaco_lsp::TextEdit::new(0..0, "// import\n")];
                 item
             })
             .collect()
@@ -222,6 +223,7 @@ fn client_and_server_agree() {
     doc.editor().apply_edits(vec![Edit::delete(0, 3), Edit::insert(6, "x")]);
     let items = client.completion(&mut open, doc.model(), 0, None).unwrap();
     assert!(items.iter().any(|i| i.label == "gamxma"), "{:?}", items.iter().map(|i| &i.label).collect::<Vec<_>>());
+    assert_eq!(items[0].additional_edits, [rustaco_lsp::TextEdit::new(0..0, "// import\n")]);
     let moved = second + "fn gamma() {}\n".len() - 3 + 1;
     assert_eq!(client.definition(&mut open, doc.model(), moved).unwrap()[0].range, Some(15..20));
 

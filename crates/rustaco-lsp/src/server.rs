@@ -497,6 +497,11 @@ fn completion_json(i: &CompletionItem, r: &impl Fn(Range<usize>) -> Value) -> Va
     if let Some(s) = &i.filter_text {
         v["filterText"] = json!(s);
     }
+    if !i.additional_edits.is_empty() {
+        v["additionalTextEdits"] = Value::Array(
+            i.additional_edits.iter().map(|e| json!({ "range": r(e.range.clone()), "newText": e.text })).collect(),
+        );
+    }
     v
 }
 

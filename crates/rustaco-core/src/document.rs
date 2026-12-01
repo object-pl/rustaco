@@ -34,6 +34,11 @@ impl Document {
         &self.model
     }
 
+    /// The ranges that move with edits (diagnostics, search matches), for a host to set.
+    pub fn decorations_mut(&mut self) -> &mut crate::Decorations {
+        &mut self.model.decorations
+    }
+
     pub fn editor(&mut self) -> Editor<'_> {
         Editor::new(&mut self.model, &mut self.cursors)
     }

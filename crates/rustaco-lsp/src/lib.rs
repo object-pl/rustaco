@@ -60,6 +60,8 @@ pub struct CompletionItem {
     pub range: Option<Range<usize>>,
     pub sort_text: Option<String>,
     pub filter_text: Option<String>,
+    /// Edits to apply with the insertion elsewhere in the document (`use` lines).
+    pub additional_edits: Vec<TextEdit>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -166,6 +168,7 @@ impl CompletionItem {
             range: None,
             sort_text: None,
             filter_text: None,
+            additional_edits: Vec::new(),
         }
     }
 }

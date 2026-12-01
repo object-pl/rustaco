@@ -212,6 +212,7 @@ impl Session {
                     range,
                     sort_text: item["sortText"].as_str().map(str::to_owned),
                     filter_text: item["filterText"].as_str().map(str::to_owned),
+                    additional_edits: self.text_edits(model, &item["additionalTextEdits"]),
                     label,
                 }
             })
