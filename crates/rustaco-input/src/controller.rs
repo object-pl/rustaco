@@ -117,8 +117,22 @@ impl InputController {
         let mut response = Response::default();
         let press = key.press();
         let clipboard_key = if self.platform == Platform::Mac { press.meta } else { press.ctrl };
-        if clipboard_key && !press.alt && !press.shift {
-            match press.key.as_str() {
+        // The older clipboard keys of Windows and Linux: Shift+Delete cuts, Ctrl+Insert copies,
+        // Shift+Insert pastes.
+        let alias = if self.platform == Platform::Mac || press.alt || press.meta {
+            None
+        } else {
+            match (press.key.as_str(), press.ctrl, press.shift) {
+                ("delete", false, true) => Some("x"),
+                ("insert", true, false) => Some("c"),
+                ("insert", false, true) => Some("v"),
+                _ => None,
+            }
+        };
+        let direct = (clipboard_key && !press.alt && !press.shift).then_some(press.key.as_str());
+        let clipboard_command = direct.filter(|k| matches!(*k, "c" | "x" | "v")).or(alias);
+        if let Some(command) = clipboard_command {
+            match command {
                 "c" => {
                     response.handled = true;
                     response.copy = Some(self.copy(doc));
@@ -378,6 +392,54 @@ mod tests {
         assert_eq!(d.text(), "ac");
         // An unbound key without text is not handled.
         assert!(!key(&mut c, &mut d, &mut v, "f9", Modifiers::NONE).handled);
+    }
+
+    #[test]
+    fn the_older_clipboard_keys_copy_cut_and_paste() {
+        let (mut c, mut d, mut v) = setup("hello world");
+        d.set_selections(Selections::single(Selection::new(0, 5)));
+        let r = key(&mut c, &mut d, &mut v, "insert", Modifiers::CTRL);
+        assert_eq!(r.copy.as_deref(), Some("hello"));
+        assert_eq!(d.text(), "hello world");
+        let r = key(&mut c, &mut d, &mut v, "delete", Modifiers::SHIFT);
+        assert_eq!(r.copy.as_deref(), Some("hello"));
+        assert_eq!(d.text(), " world");
+        let r = key(&mut c, &mut d, &mut v, "insert", Modifiers::SHIFT);
+        assert!(r.paste);
+        // Plain Delete and Insert stay what they were.
+        assert!(key(&mut c, &mut d, &mut v, "delete", Modifiers::NONE).copy.is_none());
+    }
+
+    #[test]
+    fn word_keys_move_select_and_delete_by_words() {
+        let (mut c, mut d, mut v) = setup("alpha beta gamma");
+        d.set_selections(Selections::single(Selection::cursor(0)));
+        key(&mut c, &mut d, &mut v, "delete", Modifiers::CTRL);
+        assert_eq!(d.text(), " beta gamma");
+        key(&mut c, &mut d, &mut v, "arrowright", Modifiers::CTRL);
+        assert_eq!(d.selections().primary().head, 5);
+        key(&mut c, &mut d, &mut v, "backspace", Modifiers::CTRL);
+        assert_eq!(d.text(), "  gamma");
+        key(&mut c, &mut d, &mut v, "home", Modifiers::CTRL);
+        assert_eq!(d.selections().primary().head, 0);
+        let both = Modifiers { ctrl: true, shift: true, ..Modifiers::NONE };
+        key(&mut c, &mut d, &mut v, "arrowright", both);
+        let s = d.selections().primary();
+        assert_eq!((s.anchor, s.head), (0, 7));
+        key(&mut c, &mut d, &mut v, "end", Modifiers::CTRL);
+        assert_eq!(d.selections().primary().head, 7);
+    }
+
+    #[test]
+    fn home_goes_to_the_first_word_and_then_to_the_line_start() {
+        let (mut c, mut d, mut v) = setup("    indented");
+        d.set_selections(Selections::single(Selection::cursor(12)));
+        key(&mut c, &mut d, &mut v, "home", Modifiers::NONE);
+        assert_eq!(d.selections().primary().head, 4);
+        key(&mut c, &mut d, &mut v, "home", Modifiers::NONE);
+        assert_eq!(d.selections().primary().head, 0);
+        key(&mut c, &mut d, &mut v, "end", Modifiers::NONE);
+        assert_eq!(d.selections().primary().head, 12);
     }
 
     #[test]
