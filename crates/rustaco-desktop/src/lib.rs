@@ -110,6 +110,17 @@ impl DesktopEditor {
         self.dirty = true;
     }
 
+    /// Makes the editor read-only: typing, pasting, cutting, edit commands and undo/redo do
+    /// nothing; selection, copy and navigation work.
+    pub fn set_read_only(&mut self, read_only: bool) {
+        self.doc.set_read_only(read_only);
+    }
+
+    /// Whether the editor refuses edits.
+    pub fn read_only(&self) -> bool {
+        self.doc.read_only()
+    }
+
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         if (scale - self.scale).abs() > f32::EPSILON {
             self.font = self.font.with_scale(scale / self.scale);
@@ -231,6 +242,9 @@ impl DesktopEditor {
     }
 
     pub fn cut(&mut self) -> bool {
+        if self.doc.read_only() {
+            return false;
+        }
         let text = self.doc.editor().cut();
         let ok = self.clipboard.as_mut().is_some_and(|c| c.set_text(text).is_ok());
         self.after_edit();

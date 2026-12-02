@@ -269,6 +269,8 @@ fn every_bound_command_runs() {
         "editor.action.showHover",
         "editor.action.quickFix",
         "editor.action.quickOutline",
+        "editor.action.marker.next",
+        "editor.action.marker.prev",
         // The find widget is the frontend's.
         "actions.find",
         "editor.action.startFindReplaceAction",
@@ -334,4 +336,69 @@ fn snippet_session_walks_its_stops() {
     d.editor().next_snippet_stop();
     assert!(d.editor().snippet().is_none(), "reaching $0 ends the session");
     assert_eq!(d.selections().primary().head, "    xfor k in items {\n        k;".len());
+}
+
+#[test]
+fn read_only_refuses_edits_and_keeps_navigation() {
+    use rustaco_core::{Edit, Snippet};
+    let mut d = doc("one two\nthree", &[(0, 3)]);
+    d.set_read_only(true);
+    assert!(d.read_only());
+
+    d.insert("x");
+    d.type_char('(');
+    d.type_char('e');
+    d.delete_backward();
+    d.delete_backward_pair();
+    d.delete_forward();
+    d.delete_word_forward();
+    d.newline();
+    d.paste("pasted");
+    d.tab();
+    d.indent_lines();
+    d.toggle_line_comment();
+    d.toggle_block_comment();
+    d.move_lines(false);
+    d.copy_lines(true);
+    d.delete_lines();
+    d.insert_line(true);
+    d.transform_case(true);
+    d.editor().insert_snippet(&Snippet::parse("a${1:b}", &|_| None));
+    assert_eq!(d.cut(), "", "cut returns nothing, so the clipboard is left alone");
+    assert!(d.editor().run("editor.action.commentLine"));
+    assert_eq!(d.text(), "one two\nthree", "no edit command changes the text");
+    assert_eq!(sels(&d), [(0, 3)], "refused edits do not move the selection");
+    assert!(!d.can_undo(), "nothing was recorded for undo");
+
+    // Selection, copy and movement work.
+    assert_eq!(d.copy(), "one");
+    d.select_all();
+    assert_eq!(sels(&d), [(0, 13)]);
+    d.move_document_start(false);
+    d.move_right(false);
+    d.move_down(false);
+    assert_eq!(sels(&d), [(9, 9)]);
+
+    // Programmatic edits still apply, and the editor can be unlocked.
+    d.apply_edits(vec![Edit::insert(0, ">")]);
+    assert_eq!(d.text(), ">one two\nthree");
+    d.set_read_only(false);
+    d.insert("!");
+    assert!(d.text().contains('!'));
+    assert!(d.undo());
+}
+
+#[test]
+fn read_only_blocks_undo_and_redo() {
+    let mut d = doc("ab", &[(2, 2)]);
+    d.insert("c");
+    d.set_read_only(true);
+    assert!(!d.undo());
+    assert_eq!(d.text(), "abc");
+    d.set_read_only(false);
+    assert!(d.undo());
+    assert_eq!(d.text(), "ab");
+    d.set_read_only(true);
+    assert!(!d.redo());
+    assert_eq!(d.text(), "ab");
 }

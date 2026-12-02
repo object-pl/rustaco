@@ -24,13 +24,32 @@ Several editors can show one model (a split view): create the model with `create
 
 ## Options
 
-`setOptions` takes Monaco's names: `fontFamily` and `fontSize` (the text is measured again once the font has loaded; only monospace fonts line up, since text sits on a grid of equal cells), `rulers`, `renderWhitespace` (`'none'` or `'all'`), `guides`, `occurrencesHighlight`, `bracketPairColorization`, `wordWrap`, `minimap`, `stickyScroll`, `quickSuggestions`, `maxPasteLength`. `setKeymap('jetbrains')` switches the preset; `addKeybindings([{ key: 'ctrl+k ctrl+c', command: 'editor.action.commentLine', when: 'editorHasSelection' }])` adds or removes bindings (a command starting with `-` removes). `docs/keybindings.md` lists the default bindings and their status.
+`setOptions` takes Monaco's names: `fontFamily` and `fontSize` (the text is measured again once the font has loaded; only monospace fonts line up, since text sits on a grid of equal cells), `rulers`, `renderWhitespace` (`'none'` or `'all'`), `guides`, `occurrencesHighlight`, `bracketPairColorization`, `wordWrap`, `minimap`, `stickyScroll`, `quickSuggestions`, `maxPasteLength`, `readOnly` (see below). `setKeymap('jetbrains')` switches the preset; `addKeybindings([{ key: 'ctrl+k ctrl+c', command: 'editor.action.commentLine', when: 'editorHasSelection' }])` adds or removes bindings (a command starting with `-` removes). `docs/keybindings.md` lists the default bindings and their status.
+
+### Read-only mode
+
+`setOptions({ readOnly: true })`, or `readOnly: true` in the options of `createEditor`, stops the user's edits in that editor: typing, deleting, Enter, Tab, paste, cut, undo, redo, the edit commands (comment, indent, move or delete lines, case change, snippets), accepting a completion, rename and format. Selection, copy, find, navigation, folding and providers such as hover work as before. The textarea gets `aria-readonly="true"`. It is a property of the editor, not of the model: a second editor on the same model keeps editing. `setValue` and the LSP client's workspace edits still change the text, since they are the host's changes.
+
+## Markers
+
+`setModelMarkers(model, owner, markers)` is Monaco's `editor.setModelMarkers` with char offsets:
+
+```js
+import { setModelMarkers, MarkerSeverity } from 'rustaco';
+setModelMarkers(model, 'lint', [
+  { severity: MarkerSeverity.Error, message: 'Use let or const.', range: { start: 52, end: 55 }, source: 'lint', code: 'no-var' },
+]);
+```
+
+A marker has `severity` (`MarkerSeverity.Error` 8, `Warning` 4, `Info` 2, `Hint` 1, as in Monaco), `message`, `range` and optionally `source` and `code`. `model.offsetAt({ line, column })` converts a line and column. Each owner's list replaces that owner's earlier one, and an empty list removes it; owners do not affect each other. Markers draw in the style the LSP client's diagnostics use (wavy red for errors, wavy yellow for warnings, dotted blue for info, dotted grey for hints, a gutter bar and a scrollbar mark for errors), in every editor of the model. Hovering a squiggle shows `message` followed by `source(code)`; if a hover provider answers at the same place, its text follows in the same card. F8 and Shift+F8 (`editor.action.marker.next` and `.prev`) move the caret through all markers of the model and wrap around at the ends. Markers move with edits, and the host sets them again after it re-checks the text. `getModelMarkers(model, owner?)` lists them with their current ranges.
+
+The LSP client's diagnostics are markers of the owner `lsp:<languageId>`, so they have the same hover and navigation. `web/markers.html` is a runnable example: a checker with two owners, a hover provider and a read-only switch.
 
 ## Languages, the worker and CSP
 
 A language module downloads the first time a model uses one of its languages; `detectLanguage(fileName, firstLine)` picks an id. Parsing, highlighting, bracket and fold queries, search re-runs and diffs run in a Web Worker started on first use. Where workers cannot start (a CSP without `worker-src` for the page's origin, or `setWorkersEnabled(false)` before creating models), the same work runs on the main thread in 4 ms slices per frame.
 
-In the worker each language module is a language server. Besides highlighting it answers completion (the grammar's keywords and the file's names), definition, references and rename within the file, and the editor registers those as providers for the module's languages; `setLanguageServicesEnabled(false)` before opening a language keeps them out. Providers the page registers for the same language are asked too, and their completion items are merged with these. Mermaid (`mermaid`, `.mmd`) has its own small module with colours and completion of diagram types, directions, shapes and node ids.
+In the worker each language module is a language server. Besides highlighting it answers completion (the grammar's keywords and the file's names), definition, references and rename within the file, and the editor registers those as providers for the module's languages; `setLanguageServicesEnabled(false)` before opening a language keeps them out. Providers the page registers for the same language are asked too, and their completion items are merged with these. WGSL (`wgsl`) and the Phenome Language (`phl`, `.phsim`, `.phd`, `.phproj`) have packs of their own, with the same services. Mermaid (`mermaid`, `.mmd`) has its own small module with colours and completion of diagram types, directions, shapes and node ids.
 
 Under a Content Security Policy the page needs `'wasm-unsafe-eval'` in `script-src`. The editor uses no inline scripts and sets styles only through the CSSOM, so `style-src 'self'` is enough. The editor also works inside Shadow DOM.
 

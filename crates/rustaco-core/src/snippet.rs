@@ -401,6 +401,9 @@ impl Editor<'_> {
     /// Inserts `snippet` at every selection, replacing selected text, indents its lines like
     /// the line it lands on, and selects its first tab stop.
     pub fn insert_snippet(&mut self, snippet: &Snippet) {
+        if self.cursors.read_only() {
+            return;
+        }
         self.end_snippet();
         let o = self.model.options;
         let unit = if o.insert_spaces { " ".repeat(o.tab_size) } else { "\t".to_owned() };

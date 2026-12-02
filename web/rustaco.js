@@ -382,6 +382,47 @@ export async function defineDecorationType({
   return defineType(background, underline, underlineColor, wholeLine, gutter, overviewRuler);
 }
 
+/**
+ * Marker severities, as Monaco numbers them: `MarkerSeverity.Error` is 8, `Warning` 4,
+ * `Info` 2 and `Hint` 1.
+ */
+export const MarkerSeverity = Object.freeze({ Hint: 1, Info: 2, Warning: 4, Error: 8 });
+
+/** The decoration types of the four severities, defined once (the LSP client draws with them too). */
+let markerTypes = null;
+function markerType(severity) {
+  markerTypes ??= Promise.all([
+    defineDecorationType({ underline: 'dotted', underlineColor: '#888888' }),
+    defineDecorationType({ underline: 'dotted', underlineColor: '#3794ff' }),
+    defineDecorationType({ underline: 'wavy', underlineColor: '#cca700', overviewRuler: '#cca700' }),
+    defineDecorationType({ underline: 'wavy', underlineColor: '#f14c4c', overviewRuler: '#f14c4c', gutter: '#f14c4c' }),
+  ]);
+  const index = severity >= 8 ? 3 : severity >= 4 ? 2 : severity >= 2 ? 1 : 0;
+  return markerTypes.then((types) => types[index]);
+}
+
+/**
+ * Sets the markers (diagnostics) `owner` shows in `model`, replacing that owner's earlier
+ * ones; an empty list removes them. Like Monaco's `editor.setModelMarkers`. A marker is
+ * `{ severity, message, range: { start, end }, source?, code? }` with `severity` from
+ * `MarkerSeverity` and char offsets as the range. Markers draw as squiggles in every editor
+ * of the model (the style of the LSP client's diagnostics), join the hover, and
+ * `editor.action.marker.next` / `.prev` (F8, Shift+F8) go through them. Markers of different
+ * owners coexist. Resolves once the squiggles are drawn.
+ */
+export function setModelMarkers(model, owner, markers) {
+  return model.setMarkers(owner, markers);
+}
+
+/**
+ * The markers of `model` as `{ owner, severity, message, range, source?, code? }`, in order
+ * of position, ranges as they are now (markers move with edits until their owner sets them
+ * again). With `owner`, only that owner's.
+ */
+export function getModelMarkers(model, owner) {
+  return model.getMarkers(owner);
+}
+
 /** Decoration owners from here up belong to collections; lower ids are editors' own. */
 let nextDecorationOwner = 1 << 20;
 
@@ -557,9 +598,72 @@ export class RustacoModel {
         for (const e of model.editors) { e.core.refreshOverview(); e.schedule(); }
       },
       clear() { collection.set([]); },
+      /** The ranges now, in order of position and moved by edits since `set`. */
+      getRanges() {
+        const flat = model.core.decorationRanges(owner);
+        return Array.from({ length: flat.length / 2 }, (_, i) => ({ start: flat[2 * i], end: flat[2 * i + 1] }));
+      },
     };
     if (decorations.length) collection.set(decorations);
     return collection;
+  }
+
+  /**
+   * Replaces the markers of `owner` (see `setModelMarkers`). The markers are stored at once;
+   * the returned promise resolves when their squiggles are drawn.
+   */
+  setMarkers(owner, markers) {
+    this.markerOwners ??= new Map();
+    const len = this.core.charCount();
+    const entry = this.markerOwners.get(owner) ?? { collection: this.createDecorationsCollection(), seq: 0, markers: [], drawn: false };
+    const seq = ++entry.seq;
+    // In order of position: the collection keeps equal starts in this order, and the
+    // ranges it reports later pair up with the markers by index.
+    const list = (markers ?? []).map((m, i) => {
+      const a = Math.min(Math.max(m.range?.start ?? 0, 0), len);
+      const b = Math.min(Math.max(m.range?.end ?? a, 0), len);
+      const start = Math.min(a, b);
+      const end = Math.max(a, b);
+      return {
+        i,
+        marker: {
+          severity: m.severity ?? MarkerSeverity.Error,
+          message: String(m.message ?? ''),
+          range: { start, end: end > start || start >= len ? end : start + 1 },
+          ...(m.source != null ? { source: m.source } : {}),
+          ...(m.code != null ? { code: m.code } : {}),
+        },
+      };
+    }).sort((x, y) => x.marker.range.start - y.marker.range.start || x.i - y.i).map((x) => x.marker);
+    entry.markers = list;
+    entry.drawn = false;
+    this.markerOwners.set(owner, entry);
+    const draw = async () => {
+      const types = await Promise.all(list.map((m) => markerType(m.severity)));
+      if (entry.seq !== seq) return;
+      entry.collection.set(list.map((m, i) => ({ ...m.range, type: types[i] })));
+      entry.drawn = true;
+    };
+    if (!list.length) { entry.collection.clear(); return Promise.resolve(); }
+    return draw();
+  }
+
+  /** The markers, optionally of one owner only; see `getModelMarkers`. */
+  getMarkers(owner) {
+    const out = [];
+    for (const [name, entry] of this.markerOwners ?? []) {
+      if (owner !== undefined && name !== owner) continue;
+      const ranges = entry.drawn ? entry.collection.getRanges() : null;
+      entry.markers.forEach((m, i) => out.push({ owner: name, ...m, range: ranges?.[i] ?? m.range }));
+    }
+    return out.sort((a, b) => a.range.start - b.range.start || a.range.end - b.range.end);
+  }
+
+  /** The markers covering the char at `offset`. */
+  markersAt(offset) {
+    return this.getMarkers().filter((m) => (m.range.start === m.range.end
+      ? m.range.start === offset
+      : m.range.start <= offset && offset < m.range.end));
   }
 
   /** Calls `fn` after every text change. */
@@ -601,6 +705,7 @@ export class RustacoEditor {
     fontSize = 14,
     ariaLabel = 'Editor content',
     textLayer = 'webgl',
+    readOnly = false,
   } = {}) {
     this.container = container;
     this.canvas = document.createElement('canvas');
@@ -635,7 +740,7 @@ export class RustacoEditor {
     this.#setupTextLayer(textLayer, fontFamily, fontSize);
     this.setKeymap(keymap);
     this.options = { fontFamily, fontSize };
-    this.setOptions({ rulers, renderWhitespace, guides, occurrencesHighlight, bracketPairColorization, wordWrap, minimap, stickyScroll });
+    this.setOptions({ rulers, renderWhitespace, guides, occurrencesHighlight, bracketPairColorization, wordWrap, minimap, stickyScroll, readOnly });
     this.refreshFolding();
     this.model.editors.add(this);
     this.caretOn = true;
@@ -657,7 +762,10 @@ export class RustacoEditor {
    * Display options, Monaco's names: `rulers` (columns), `renderWhitespace` (`"none"` or
    * `"all"`), `guides` (indentation guides), `occurrencesHighlight`, `bracketPairColorization`,
    * `wordWrap` (`"off"` or `"on"`, wrapping at the editor's width), `minimap` (`{ enabled }`),
-   * `stickyScroll` (`{ enabled, maxLineCount }`).
+   * `stickyScroll` (`{ enabled, maxLineCount }`), `readOnly` (the user's edits do nothing:
+   * typing, pasting, cutting, dropping, undo, redo and edit commands; selection, copying,
+   * find, navigation and the providers' hover still work. `setValue` and `applyEdits` change
+   * the text anyway, and the model's other editors are not affected).
    */
   setOptions(options) {
     const fontChanged = ('fontFamily' in options && options.fontFamily !== this.options.fontFamily)
@@ -669,6 +777,9 @@ export class RustacoEditor {
     this.core.setViewOptions(
       Uint32Array.from(o.rulers ?? []), o.renderWhitespace === 'all', !!o.guides, !!o.occurrencesHighlight && !this.occurrencesFromProvider,
     );
+    this.core.setReadOnly(!!o.readOnly);
+    this.input.setAttribute('aria-readonly', o.readOnly ? 'true' : 'false');
+    if (o.readOnly) { this.suggest?.close(); this.features?.cancelAll(); }
     this.core.setWordWrap(o.wordWrap === 'on');
     this.core.setMinimap(!!(typeof o.minimap === 'object' ? o.minimap?.enabled : o.minimap));
     const sticky = o.stickyScroll ?? {};
@@ -1153,6 +1264,7 @@ export class RustacoEditor {
     // mirrored line and the model stays the only copy of the text.
     input.addEventListener('beforeinput', (e) => {
       if (this.composing || e.isComposing) return;
+      if (this.options.readOnly) { e.preventDefault(); return; }
       const commands = {
         deleteContentBackward: 'deleteLeft',
         deleteContentForward: 'deleteRight',
@@ -1186,6 +1298,7 @@ export class RustacoEditor {
     // Where beforeinput could not be cancelled, the textarea changed: apply the difference.
     input.addEventListener('input', () => {
       if (this.composing) return;
+      if (this.options.readOnly) { this.#mirror(); return; }
       const before = this.mirrored ?? '';
       const after = input.value;
       if (after === before) return;
@@ -1208,12 +1321,13 @@ export class RustacoEditor {
     // composition shows inline where it will land.
     input.addEventListener('compositionstart', () => { this.composing = true; this.composed = 0; });
     input.addEventListener('compositionupdate', (e) => {
+      if (this.options.readOnly) return;
       core.compose(this.composed, e.data ?? '');
       this.composed = [...(e.data ?? '')].length;
       this.#changed();
     });
     input.addEventListener('compositionend', (e) => {
-      core.compose(this.composed, e.data ?? '');
+      if (!this.options.readOnly) core.compose(this.composed, e.data ?? '');
       core.endComposition();
       this.composing = false;
       this.composed = 0;
@@ -1226,6 +1340,7 @@ export class RustacoEditor {
     });
     input.addEventListener('cut', (e) => {
       e.preventDefault();
+      if (this.options.readOnly) return;
       const meta = core.clipboardMeta();
       const html = core.copyHtml();
       this.#writeClipboard(e.clipboardData, core.cut(), meta, html);
@@ -1233,6 +1348,7 @@ export class RustacoEditor {
     });
     input.addEventListener('paste', (e) => {
       e.preventDefault();
+      if (this.options.readOnly) return;
       const text = e.clipboardData.getData('text/plain');
       // A runaway clipboard (hundreds of megabytes) would freeze the page; it is refused.
       if (text.length > (this.options.maxPasteLength ?? MAX_PASTE_LENGTH)) {
@@ -1254,7 +1370,7 @@ export class RustacoEditor {
     if (host) { host(this); return; }
     if (this.features.run(command)) return;
     if (command === 'editor.action.triggerSuggest') {
-      this.suggest.trigger({ explicit: true });
+      if (!this.options.readOnly) this.suggest.trigger({ explicit: true });
       return;
     }
     if (command === 'actions.find' || command === 'editor.action.startFindReplaceAction') {
@@ -1374,7 +1490,7 @@ export class RustacoEditor {
   }
 
   /** Opens the completion list, as Ctrl+Space does. */
-  triggerSuggest() { return this.suggest.trigger({ explicit: true }); }
+  triggerSuggest() { return this.options.readOnly ? Promise.resolve() : this.suggest.trigger({ explicit: true }); }
 
   /**
    * Puts the caret's line and selection into the hidden textarea, the way VS Code does, so a

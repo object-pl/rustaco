@@ -25,6 +25,8 @@ pub struct Cursors {
     pub(crate) expansions: Vec<Selections>,
     /// The snippet being filled in, if any.
     pub(crate) snippet: Option<crate::snippet::SnippetSession>,
+    /// Typing, deleting, pasting, cutting, edit commands and undo/redo do nothing.
+    read_only: bool,
 }
 
 /// Cursor states kept for cursor undo.
@@ -39,6 +41,24 @@ impl Cursors {
             cursor_history: Vec::new(),
             expansions: Vec::new(),
             snippet: None,
+            read_only: false,
+        }
+    }
+
+    /// Whether this editor refuses edits made by the user (see [`Cursors::set_read_only`]).
+    pub fn read_only(&self) -> bool {
+        self.read_only
+    }
+
+    /// Makes this editor refuse the user's edits: typing, deleting, pasting, cutting, edit
+    /// commands (indent, move lines, toggle comment, ...), snippets and undo/redo do nothing,
+    /// while selection, copy and navigation work. Other editors on the same model are not
+    /// affected. Programmatic changes stay possible: [`Editor::apply_edits`] and replacing
+    /// the model's text.
+    pub fn set_read_only(&mut self, read_only: bool) {
+        self.read_only = read_only;
+        if read_only {
+            self.snippet = None;
         }
     }
 
@@ -131,7 +151,15 @@ impl<'a> Editor<'a> {
 
     // ---- core plumbing ----
 
+    /// Applies the user's edit; nothing happens in a read-only editor.
     pub(crate) fn commit(&mut self, changes: ChangeSet, after: Selections, kind: EditKind) {
+        if self.cursors.read_only {
+            return;
+        }
+        self.commit_unchecked(changes, after, kind);
+    }
+
+    fn commit_unchecked(&mut self, changes: ChangeSet, after: Selections, kind: EditKind) {
         if changes.is_empty() {
             self.cursors.selections = snap_selections(&self.model.rope, &after);
             return;
@@ -368,7 +396,7 @@ impl<'a> Editor<'a> {
             head: changes.map(s.head, Assoc::After),
             goal_column: None,
         });
-        self.commit(changes, after, EditKind::Other);
+        self.commit_unchecked(changes, after, EditKind::Other);
         self.model.history.break_group();
     }
 
@@ -402,8 +430,12 @@ impl<'a> Editor<'a> {
         parts.join(self.model.line_ending.as_str())
     }
 
-    /// Copies, then deletes what was copied.
+    /// Copies, then deletes what was copied. In a read-only editor it does nothing and
+    /// returns an empty string, so the clipboard stays as it was.
     pub fn cut(&mut self) -> String {
+        if self.cursors.read_only {
+            return String::new();
+        }
         let text = self.copy();
         if self.cursors.selections.iter().all(Selection::is_empty) {
             self.delete_each(EditKind::Other, |rope, s| {
@@ -508,6 +540,9 @@ impl<'a> Editor<'a> {
     /// Undoes the last step in the model, whichever editor made it. The editor that made it
     /// gets its selections back; any other editor's cursors follow the text.
     pub fn undo(&mut self) -> bool {
+        if self.cursors.read_only {
+            return false;
+        }
         let Some(step) = self.model.history.pop_undo() else { return false };
         for tx in step.transactions.iter().rev() {
             self.model.apply(&tx.inverse);
@@ -524,6 +559,9 @@ impl<'a> Editor<'a> {
     }
 
     pub fn redo(&mut self) -> bool {
+        if self.cursors.read_only {
+            return false;
+        }
         let Some(step) = self.model.history.pop_redo() else { return false };
         for tx in &step.transactions {
             self.model.apply(&tx.changes);
