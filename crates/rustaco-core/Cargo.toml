@@ -1,7 +1,7 @@
 [package]
 name = "rustaco-core"
 description = "Text model for the Rustaco editor: rope buffer, multi-cursor selections, change sets, undo history"
-version.workspace = true
+version = "1.1.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
