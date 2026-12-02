@@ -203,14 +203,35 @@ test('provider text never becomes HTML; oversized pastes are refused', async ({ 
   expect(refused.value).toBe('word');
 });
 
+test('a hover opened from the keyboard stays when the pointer rests at the editor top-left', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForFunction(() => window.editor?.ready);
+  const box = await page.locator('canvas').first().boundingBox();
+  await page.mouse.move(box.x + 1, box.y + 1);
+  await page.evaluate(async () => {
+    const { languages } = await import('/rustaco.js');
+    languages.registerHoverProvider('corner-probe', {
+      provideHover: async () => ({ contents: ['corner answer'] }),
+    });
+    const e = window.editor;
+    e.setValue('word');
+    await e.getModel().setLanguage('corner-probe');
+    e.focus();
+    e.setSelections([{ anchor: 1, head: 1 }]);
+    e.runCommand('editor.action.showHover');
+  });
+  const hover = page.locator('[role="tooltip"][aria-label="Hover"]');
+  await expect(hover).toBeVisible();
+  // Past the 200 ms hide timer: poll for the card to be gone; it must not go.
+  const t0 = Date.now();
+  await page.waitForFunction((t) => Date.now() - t > 400, t0);
+  await expect(hover).toBeVisible();
+  await expect(hover).toContainText('corner answer');
+});
+
 test('a newer request cancels the token of the one before; its late answer is dropped', async ({ page }) => {
   await page.goto('/');
   await page.waitForFunction(() => window.editor?.ready);
-  // Chromium's pointer starts at (0,0), where the hover card is first laid out; when the card
-  // moves above the word the pointer "leaves" it and the card closes 200 ms later. Park the
-  // pointer far from the word so only the requests decide what stays on screen.
-  const viewport = page.viewportSize();
-  await page.mouse.move(viewport.width - 20, viewport.height - 20);
   const result = await page.evaluate(async () => {
     const { languages } = await import('/rustaco.js');
     const tokens = [];
