@@ -30,6 +30,24 @@ export function detectLanguage(path: string, firstLine?: string): Promise<string
 /** What `onDid...` methods return: call it, or call `dispose()`, to remove the listener. */
 export type Subscription = (() => void) & Disposable;
 
+/** A language module that could not be loaded. */
+export interface LanguageLoadFailure {
+  /** Id of the module (a pack such as `"rust"` or `"wgsl"`), shared by the languages it serves. */
+  pack: string;
+  /** Address of the module's `.wasm` file as the page resolves it (a bundler rewrites it). */
+  url: string;
+  error: unknown;
+}
+
+/**
+ * Calls `fn` when a language module cannot be loaded: the file is missing or answers 404, a
+ * CSP or the network blocks it, or the pack is not part of the build. The failure is also
+ * logged with `console.warn` (module id and URL), and the `setLanguage` call that needed the
+ * module resolves to `false`; so does `editor.ready` for the editor's initial language.
+ * Text of that language stays unhighlighted. Reported once per module and page.
+ */
+export function onDidFailLoadLanguage(fn: (failure: LanguageLoadFailure) => void): Subscription;
+
 /** A range of char offsets. */
 export interface Range {
   start: number;
@@ -199,7 +217,11 @@ export interface DecorationsCollection {
 export class RustacoModel {
   getValue(): string;
   setValue(text: string): void;
-  /** Sets the language by id (`""` turns highlighting off); loads its module on first use. */
+  /**
+   * Sets the language by id (`""` turns highlighting off); loads its module on first use.
+   * Resolves to `false` when the id is unknown or the module failed to load (see
+   * `onDidFailLoadLanguage`), `true` otherwise.
+   */
   setLanguage(id: string): Promise<boolean>;
   getLanguage(): string;
   getTextRange(start: number, end: number): string;
@@ -249,6 +271,11 @@ export interface ViewOptions {
   /** Indentation guides. */
   guides?: boolean;
   occurrencesHighlight?: boolean;
+  /**
+   * `"line"` (the default) fills the line with the caret; `"none"` does not, which suits a
+   * read-only viewer.
+   */
+  renderLineHighlight?: 'none' | 'line';
   bracketPairColorization?: boolean;
   wordWrap?: 'off' | 'on';
   minimap?: { enabled: boolean };

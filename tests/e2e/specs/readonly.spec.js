@@ -128,3 +128,27 @@ test('the createEditor option and a second editor on the same model', async ({ p
   await page.keyboard.type('z');
   expect(await value(page)).toBe(`z${TEXT}`);
 });
+
+/** Brightness of the canvas at the middle of line `line` (0-based, no scrolling), far right of the text. */
+async function lineShade(page, line) {
+  return page.evaluate((n) => {
+    const e = window.editor;
+    e.setSelections([{ anchor: 0, head: 0 }]);
+    e.core.render(false);
+    const h = e.core.line_height();
+    const y = e.core.caret_y() + h * (n + 0.5);
+    const dpr = window.devicePixelRatio || 1;
+    const d = e.snapshot().getContext('2d').getImageData(Math.round(300 * dpr), Math.round(y * dpr), 1, 1).data;
+    return d[0] + d[1] + d[2];
+  }, line);
+}
+
+test('renderLineHighlight: none leaves the caret line unfilled, also read-only', async ({ page }) => {
+  await open(page, true, 'one\ntwo\nthree\n');
+  const filled = (await lineShade(page, 0)) !== (await lineShade(page, 1));
+  expect(filled, 'default: the caret line is filled').toBe(true);
+  await page.evaluate(() => window.editor.setOptions({ renderLineHighlight: 'none' }));
+  expect(await lineShade(page, 0)).toBe(await lineShade(page, 1));
+  await page.evaluate(() => window.editor.setOptions({ renderLineHighlight: 'line' }));
+  expect(await lineShade(page, 0)).not.toBe(await lineShade(page, 1));
+});

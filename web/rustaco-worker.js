@@ -11,6 +11,8 @@
 // Search and diff work on text replicas that follow the page's edits (`openText`, `edit`);
 // every reply carries the model version it was computed for.
 
+import { packs } from './pkg/packs.js';
+
 const SLICE_MS = 20;
 
 /** Language servers by pack: a promise of the server, or null when the module is missing. */
@@ -20,9 +22,9 @@ const live = new Map();
 
 function loadServer(pack) {
   if (!servers.has(pack)) {
-    const url = new URL(`./pkg/syntax-${pack}/rustaco_syntax_wasm.js`, import.meta.url);
-    servers.set(pack, import(url.href).then(async (m) => {
-      await m.default();
+    // A pack that fails to load answers null; the page then loads it itself and reports the
+    // failure (loadPack in rustaco.js).
+    servers.set(pack, (packs[pack] ? packs[pack].load() : Promise.reject(new Error('unknown pack'))).then((m) => {
       const server = new m.LanguageServer();
       live.set(pack, server);
       return server;
@@ -34,7 +36,8 @@ function loadServer(pack) {
 let editorModule = null;
 /** The editor module, for its text replicas (search). */
 function loadEditor() {
-  editorModule ??= import(new URL('./pkg/rustaco_web.js', import.meta.url).href).then(async (m) => { await m.default(); return m; });
+  // A literal path, so that bundlers follow it.
+  editorModule ??= import('./pkg/rustaco_web.js').then(async (m) => { await m.default(); return m; });
   return editorModule;
 }
 

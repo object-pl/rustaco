@@ -24,7 +24,7 @@ Several editors can show one model (a split view): create the model with `create
 
 ## Options
 
-`setOptions` takes Monaco's names: `fontFamily` and `fontSize` (the text is measured again once the font has loaded; only monospace fonts line up, since text sits on a grid of equal cells), `rulers`, `renderWhitespace` (`'none'` or `'all'`), `guides`, `occurrencesHighlight`, `bracketPairColorization`, `wordWrap`, `minimap`, `stickyScroll`, `quickSuggestions`, `maxPasteLength`, `readOnly` (see below). `setKeymap('jetbrains')` switches the preset; `addKeybindings([{ key: 'ctrl+k ctrl+c', command: 'editor.action.commentLine', when: 'editorHasSelection' }])` adds or removes bindings (a command starting with `-` removes). `docs/keybindings.md` lists the default bindings and their status.
+`setOptions` takes Monaco's names: `fontFamily` and `fontSize` (the text is measured again once the font has loaded; only monospace fonts line up, since text sits on a grid of equal cells), `rulers`, `renderWhitespace` (`'none'` or `'all'`), `guides`, `occurrencesHighlight`, `bracketPairColorization`, `wordWrap`, `minimap`, `stickyScroll`, `quickSuggestions`, `maxPasteLength`, `renderLineHighlight` (`'line'`, the default, fills the line with the caret; `'none'` does not, which suits a viewer), `readOnly` (see below). `setKeymap('jetbrains')` switches the preset; `addKeybindings([{ key: 'ctrl+k ctrl+c', command: 'editor.action.commentLine', when: 'editorHasSelection' }])` adds or removes bindings (a command starting with `-` removes). `docs/keybindings.md` lists the default bindings and their status.
 
 ### Read-only mode
 
@@ -52,6 +52,12 @@ A language module downloads the first time a model uses one of its languages; `d
 In the worker each language module is a language server. Besides highlighting it answers completion (the grammar's keywords and the file's names), definition, references and rename within the file, and the editor registers those as providers for the module's languages; `setLanguageServicesEnabled(false)` before opening a language keeps them out. Providers the page registers for the same language are asked too, and their completion items are merged with these. WGSL (`wgsl`) and the Phenome Language (`phl`, `.phsim`, `.phd`, `.phproj`) have packs of their own, with the same services. Mermaid (`mermaid`, `.mmd`) has its own small module with colours and completion of diagram types, directions, shapes and node ids.
 
 Under a Content Security Policy the page needs `'wasm-unsafe-eval'` in `script-src`. The editor uses no inline scripts and sets styles only through the CSSOM, so `style-src 'self'` is enough. The editor also works inside Shadow DOM.
+
+### Bundlers and failed loads
+
+The language modules are listed in `pkg/packs.js`, which `scripts/build-web.sh` generates from the packs it builds: one literal `import('./syntax-<id>/rustaco_syntax_wasm.js')` and one literal `new URL('./syntax-<id>/rustaco_syntax_wasm_bg.wasm', import.meta.url)` per pack. Vite, Rollup and webpack 5 follow literals only, so with this list a production build emits every module and `.wasm` file as an asset, and each is still downloaded on first use. Up to 1.1.0 the path was a template string and a bundled page got a 404 for the module and no highlighting. Vite builds the editor's worker as an IIFE by default, which cannot import the language modules: set `worker: { format: 'es' }` (`output.format` in webpack needs nothing). `tests/e2e/specs/bundler.spec.js` builds a small app with Vite and with webpack from the packed tarball and opens it in Chromium.
+
+A module that cannot be loaded (404, CSP, network, a pack missing from the build) logs `console.warn` with the module id and the `.wasm` URL, calls the listeners of `onDidFailLoadLanguage(fn)` once with `{ pack, url, error }`, and makes the `setLanguage` that needed it resolve to `false` (`editor.ready` too, for the initial language). The text stays editable and unhighlighted.
 
 ## Language features from providers
 

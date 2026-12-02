@@ -936,6 +936,8 @@ struct ViewOptions {
     render_whitespace: bool,
     guides: bool,
     occurrences: bool,
+    /// Fill the caret's line (`renderLineHighlight: "line"`).
+    line_highlight: bool,
 }
 
 /// Commands the JS side runs because they need the language module.
@@ -1450,14 +1452,22 @@ impl Editor {
     }
 
     /// Display options: ruler columns, whitespace marks, indentation guides, highlighting of
-    /// other occurrences of the word at the cursor.
+    /// other occurrences of the word at the cursor, the fill of the caret's line.
     #[wasm_bindgen(js_name = setViewOptions)]
-    pub fn set_view_options(&mut self, rulers: &[u32], render_whitespace: bool, guides: bool, occurrences: bool) {
+    pub fn set_view_options(
+        &mut self,
+        rulers: &[u32],
+        render_whitespace: bool,
+        guides: bool,
+        occurrences: bool,
+        line_highlight: bool,
+    ) {
         self.options = ViewOptions {
             rulers: rulers.iter().map(|&r| r as usize).collect(),
             render_whitespace,
             guides,
             occurrences,
+            line_highlight,
         };
     }
 
@@ -2536,7 +2546,7 @@ impl Editor {
 
         let chrome = CHROME.with(|c| c.borrow().clone());
         p.rect(&chrome.background, 0.0, 0.0, w, h);
-        if let Some(band) = &frame.current_line {
+        if let Some(band) = frame.current_line.as_ref().filter(|_| self.options.line_highlight) {
             fill(p, &chrome.current_line, band);
         }
         let types: Vec<DecorationType> = DECORATION_TYPES.with(|t| t.borrow().clone());
