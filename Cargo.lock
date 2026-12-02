@@ -1586,7 +1586,7 @@ checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
 
 [[package]]
 name = "rustaco-core"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "proptest",
  "regex-lite",
@@ -1596,7 +1596,7 @@ dependencies = [
 
 [[package]]
 name = "rustaco-desktop"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "arboard",
  "fontdb",
@@ -1620,8 +1620,9 @@ dependencies = [
 
 [[package]]
 name = "rustaco-syntax"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
+ "cc",
  "fancy-regex",
  "proptest",
  "ropey",
@@ -1640,6 +1641,7 @@ dependencies = [
  "tree-sitter-java",
  "tree-sitter-javascript",
  "tree-sitter-json",
+ "tree-sitter-language",
  "tree-sitter-md",
  "tree-sitter-python",
  "tree-sitter-rust",
