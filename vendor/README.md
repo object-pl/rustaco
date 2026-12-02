@@ -11,3 +11,7 @@ Also: `wasm/include/assert.h` defines `static_assert`, and `wasm/include/wctype.
 ## regex-lite-shim (MIT OR Apache-2.0, written here)
 
 A crate named `regex` that the workspace patches in for the real one. tree-sitter uses `regex` only to evaluate `#match?` and `#not-match?` predicates in queries (`bytes::Regex::new` and `is_match`); the shim provides those two on top of `regex-lite`. The full crate's Unicode tables made up about 160 KB gzipped of every browser language module, which drops to 157 KB (JSON) to 550 KB (C#). `regex-lite` has no Unicode classes (`\p{..}`) and its `\w`, `\d`, `\b` are ASCII; the queries of the bundled grammars use neither, and `every_highlight_query_compiles` and the golden files in `rustaco-syntax` check that they still compile and highlight the same. If a grammar ever needs Unicode classes, drop the patch line in the root `Cargo.toml`.
+
+## Grammars compiled from C sources
+
+The WGSL and PHL parsers are not here. They are in `crates/rustaco-syntax/grammars/`, because a published crate cannot depend on a path crate under `vendor/`; see `crates/rustaco-syntax/grammars/README.md` and `THIRD_PARTY.md`.

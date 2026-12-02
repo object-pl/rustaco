@@ -106,6 +106,16 @@ static CATALOG: &[LanguageInfo] = &[
         LanguageConfig { line_comment: None, block_comment: None, brackets: BRACKETS, auto_closing: CLOSE_C, indent_after: &[] }),
     lang!("dockerfile", "Dockerfile", "textmate", ext: &["dockerfile"], files: &["Dockerfile", "Containerfile"],
         shebangs: &[], HASH_STYLE),
+    lang!("wgsl", "WGSL", "wgsl", ext: &["wgsl"], files: &[], shebangs: &[], C_STYLE),
+    // The grammar knows `#` comments only; `//` is not part of PHL.
+    lang!("phl", "Phenome Language", "phl", ext: &["phl", "phsim", "phd", "phproj"], files: &[], shebangs: &[],
+    LanguageConfig {
+        line_comment: Some("#"),
+        block_comment: None,
+        brackets: &[("[", "]"), ("(", ")")],
+        auto_closing: &[("[", "]"), ("(", ")"), ("\"", "\""), ("'", "'")],
+        indent_after: &[],
+    }),
     lang!("mermaid", "Mermaid", "mermaid", ext: &["mmd", "mermaid"], files: &[], shebangs: &[],
         LanguageConfig { line_comment: Some("%%"), block_comment: None, brackets: BRACKETS, auto_closing: CLOSE_C, indent_after: &[] }),
 ];

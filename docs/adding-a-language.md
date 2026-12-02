@@ -37,6 +37,10 @@ Capture names map to editor styles through `crates/rustaco-syntax/src/names.rs`.
 
 Outline symbols, folding and selection ranges come from the tree without extra queries: declarations are found by node kind (`*_item`, `*_declaration`, `*_definition`) and named by their `name` field, fold regions follow bracket pairs and multi-line comments.
 
+### A grammar that is not on crates.io
+
+When no maintained crate fits the workspace's tree-sitter version (WGSL's crates on crates.io are built for tree-sitter 0.20 and ship no query), the generated C parser goes into `crates/rustaco-syntax/grammars/<name>/`: `parser.c`, `scanner.c` if there is one, the `tree_sitter/` headers it was generated with, and `highlights.scm`. `crates/rustaco-syntax/build.rs` compiles it when the feature is on, and `language.rs` declares the entry point (`tree_sitter_<name>`) and takes the query with `include_str!`. Sources sit inside the crate, not under `vendor/`, so that `cargo publish` carries them. Record the origin, commit and every change to the query in `THIRD_PARTY.md` and `crates/rustaco-syntax/grammars/README.md`. Capture names the editor does not know (`@float`, `@storageclass`) colour nothing: rename them in the vendored query to names from `names.rs`.
+
 ## 4. Golden file
 
 `crates/rustaco-syntax/tests/golden/` holds one sample per language and, next to it, `<sample>.expected` with the highlight output it must produce. Add `sample.zig` with a representative sample, then generate its expected output:

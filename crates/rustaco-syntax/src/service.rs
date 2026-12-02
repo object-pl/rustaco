@@ -471,3 +471,80 @@ mod tests {
         assert!(snippet.stops.len() >= 2);
     }
 }
+
+/// WGSL and PHL are vendored grammars; their identifier nodes are called `identifier`, so
+/// the services that work from the grammar alone apply to them.
+#[cfg(all(test, feature = "wgsl", feature = "phl"))]
+mod vendored_grammar_tests {
+    use rustaco_lsp::LspServer;
+    use serde_json::json;
+
+    use super::*;
+
+    fn clock() -> f64 {
+        0.0
+    }
+
+    fn open(uri: &str, language: &str, text: &str) -> LspServer<SyntaxService> {
+        let mut s = LspServer::new(SyntaxService::new(clock));
+        s.handle(json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize", "params": { "capabilities": {} } }));
+        s.handle(json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen",
+            "params": { "textDocument": { "uri": uri, "languageId": language, "version": 1, "text": text } } }));
+        s
+    }
+
+    fn ask(s: &mut LspServer<SyntaxService>, method: &str, params: Value) -> Value {
+        let out = s.handle(json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }));
+        out.into_iter().find(|m| m["id"] == 1).map(|m| m["result"].clone()).unwrap_or(Value::Null)
+    }
+
+    fn labels(items: &Value) -> Vec<&str> {
+        items["items"].as_array().unwrap().iter().filter_map(|i| i["label"].as_str()).collect()
+    }
+
+    #[test]
+    fn wgsl_completes_keywords_and_names_and_renames() {
+        let uri = "mem://a.wgsl";
+        let text =
+            "fn helper() -> f32 {\n    return 1.0;\n}\n\nfn main() {\n    let a = helper();\n    let b = a;\n}\n";
+        let mut s = open(uri, "wgsl", text);
+        let doc = json!({ "uri": uri });
+        let items = ask(
+            &mut s,
+            "textDocument/completion",
+            json!({ "textDocument": doc, "position": { "line": 6, "character": 13 } }),
+        );
+        let labels = labels(&items);
+        assert!(labels.contains(&"helper") && labels.contains(&"fn") && labels.contains(&"struct"), "{labels:?}");
+        let rename = ask(
+            &mut s,
+            "textDocument/rename",
+            json!({ "textDocument": doc, "position": { "line": 5, "character": 12 }, "newName": "assist" }),
+        );
+        assert_eq!(rename["changes"][uri].as_array().unwrap().len(), 2, "the declaration and the call");
+        let symbols = ask(&mut s, "textDocument/documentSymbol", json!({ "textDocument": doc }));
+        let names: Vec<&str> = symbols.as_array().unwrap().iter().filter_map(|x| x["name"].as_str()).collect();
+        assert_eq!(names, ["helper", "main"]);
+    }
+
+    #[test]
+    fn phl_completes_keywords_and_renames_a_token() {
+        let uri = "mem://a.phl";
+        let text = "token oferta: text\n  start\n  nowy -> gotowa\nend\n\nactor klient \"Klient\"\n  can kup: oferta[nowy] -> oferta[gotowa]\nend\n";
+        let mut s = open(uri, "phl", text);
+        let doc = json!({ "uri": uri });
+        let items = ask(
+            &mut s,
+            "textDocument/completion",
+            json!({ "textDocument": doc, "position": { "line": 7, "character": 0 } }),
+        );
+        let labels = labels(&items);
+        assert!(labels.contains(&"actor") && labels.contains(&"terminate") && labels.contains(&"oferta"), "{labels:?}");
+        let rename = ask(
+            &mut s,
+            "textDocument/rename",
+            json!({ "textDocument": doc, "position": { "line": 6, "character": 12 }, "newName": "zamowienie" }),
+        );
+        assert!(rename["changes"][uri].as_array().unwrap().len() >= 3, "{rename}");
+    }
+}

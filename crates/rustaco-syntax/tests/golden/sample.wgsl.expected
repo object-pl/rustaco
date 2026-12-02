@@ -1,0 +1,40 @@
+  1: // Fullscreen triangle and a tinted fragment.=comment
+  2: enable=keyword  f16=variable  ;=punctuation.delimiter
+  3: 
+  4: struct=keyword  Uniforms=type  {=punctuation.bracket
+  5: tint=property  :=punctuation.delimiter  vec4=type  <=operator  f32=type  >=operator  ,=punctuation.delimiter
+  6: time=property  :=punctuation.delimiter  f32=type  ,=punctuation.delimiter
+  7: }=punctuation.bracket
+  8: 
+  9: @=operator  group=attribute  (=punctuation.bracket  0=number  )=punctuation.bracket  @=operator  binding=attribute  (=punctuation.bracket  0=number  )=punctuation.bracket  var=keyword  <=operator  uniform=keyword.storage  >=operator  u=variable  :=punctuation.delimiter  Uniforms=variable  ;=punctuation.delimiter
+ 10: @=operator  group=attribute  (=punctuation.bracket  0=number  )=punctuation.bracket  @=operator  binding=attribute  (=punctuation.bracket  1=number  )=punctuation.bracket  var=keyword  tex=variable  :=punctuation.delimiter  texture_2d=type  <=operator  f32=type.builtin  >=operator  ;=punctuation.delimiter
+ 11: @=operator  group=attribute  (=punctuation.bracket  0=number  )=punctuation.bracket  @=operator  binding=attribute  (=punctuation.bracket  2=number  )=punctuation.bracket  var=keyword  samp=variable  :=punctuation.delimiter  sampler=type  ;=punctuation.delimiter
+ 12: 
+ 13: struct=keyword  VsOut=type  {=punctuation.bracket
+ 14: @=operator  builtin=attribute  (=punctuation.bracket  position=attribute  )=punctuation.bracket  pos=property  :=punctuation.delimiter  vec4=type  <=operator  f32=type  >=operator  ,=punctuation.delimiter
+ 15: @=operator  location=attribute  (=punctuation.bracket  0=number  )=punctuation.bracket  uv=property  :=punctuation.delimiter  vec2=type  <=operator  f32=type  >=operator  ,=punctuation.delimiter
+ 16: }=punctuation.bracket
+ 17: 
+ 18: /* The vertex index picks one of three corners. */=comment
+ 19: @=operator  vertex=attribute
+ 20: fn=keyword.function  vs_main=function  (=punctuation.bracket  @=operator  builtin=attribute  (=punctuation.bracket  vertex_index=attribute  )=punctuation.bracket  index=variable.parameter  :=punctuation.delimiter  u32=type  )=punctuation.bracket  ->=punctuation.delimiter  VsOut=variable  {=punctuation.bracket
+ 21: var=keyword  out=variable  :=punctuation.delimiter  VsOut=variable  ;=punctuation.delimiter
+ 22: let=keyword  x=variable  ==operator  f32=function  ((=punctuation.bracket  index=variable  <<=operator  1u=number  )=punctuation.bracket  &=operator  2u=number  )=punctuation.bracket  ;=punctuation.delimiter
+ 23: let=keyword  y=variable  ==operator  f32=function  (=punctuation.bracket  index=variable  &=operator  2u=number  )=punctuation.bracket  ;=punctuation.delimiter
+ 24: out=variable  .=punctuation.delimiter  uv=variable  ==operator  vec2=function  <=operator  f32=type  >=operator  (=punctuation.bracket  x=variable  ,=punctuation.delimiter  y=variable  )=punctuation.bracket  ;=punctuation.delimiter
+ 25: out=variable  .=punctuation.delimiter  pos=variable  ==operator  vec4=function  <=operator  f32=type  >=operator  (=punctuation.bracket  x=variable  *=operator  2.0=number  -=operator  1.0=number  ,=punctuation.delimiter  1.0=number  -=operator  y=variable  *=operator  2.0=number  ,=punctuation.delimiter  0.0=number  ,=punctuation.delimiter  1.0=number  )=punctuation.bracket  ;=punctuation.delimiter
+ 26: return=keyword.return  out=variable  ;=punctuation.delimiter
+ 27: }=punctuation.bracket
+ 28: 
+ 29: @=operator  fragment=attribute
+ 30: fn=keyword.function  fs_main=function  (=punctuation.bracket  in=variable.parameter  :=punctuation.delimiter  VsOut=variable  )=punctuation.bracket  ->=punctuation.delimiter  @=operator  location=attribute  (=punctuation.bracket  0=number  )=punctuation.bracket  vec4=type  <=operator  f32=type  >=operator  {=punctuation.bracket
+ 31: var=keyword  color=variable  ==operator  textureSample=function  (=punctuation.bracket  tex=variable  ,=punctuation.delimiter  samp=variable  ,=punctuation.delimiter  in=variable  .=punctuation.delimiter  uv=variable  )=punctuation.bracket  *=operator  u=variable  .=punctuation.delimiter  tint=variable  ;=punctuation.delimiter
+ 32: for=keyword.repeat  (=punctuation.bracket  var=keyword  i=variable  ==operator  0=number  ;=punctuation.delimiter  i=variable  <=operator  4=number  ;=punctuation.delimiter  i=variable  ++=operator  )=punctuation.bracket  {=punctuation.bracket
+ 33: if=keyword.conditional  (=punctuation.bracket  color=variable  .=punctuation.delimiter  a=variable  <=operator  0.5=number  &&=operator  true=boolean  )=punctuation.bracket  {=punctuation.bracket
+ 34: color=variable  ==operator  color=variable  *=operator  0.5=number  ;=punctuation.delimiter
+ 35: }=punctuation.bracket  else=keyword.conditional  {=punctuation.bracket
+ 36: break=keyword.repeat  ;=punctuation.delimiter
+ 37: }=punctuation.bracket
+ 38: }=punctuation.bracket
+ 39: return=keyword.return  color=variable  ;=punctuation.delimiter
+ 40: }=punctuation.bracket
