@@ -18,11 +18,27 @@ const servers = new Map();
 /** Servers that loaded, for the parse loop. */
 const live = new Map();
 
+/**
+ * Where the modules are: `{ editor: { js, wasm }, packs: { id: { js, wasm } } }`, the first
+ * message the page sends. The page resolves the URLs with literal `new URL(..., import.meta.url)`,
+ * which a bundler rewrites to the files it emitted; the worker only imports what it is told.
+ * That keeps the worker free of bundler-visible dynamic imports, so Vite may build it as IIFE.
+ */
+let urls = { editor: null, packs: {} };
+
+/** Imports the module at `url.js` and starts its wasm at `url.wasm`. */
+async function importModule(url) {
+  const m = await import(/* @vite-ignore */ /* webpackIgnore: true */ url.js);
+  await m.default({ module_or_path: url.wasm });
+  return m;
+}
+
 function loadServer(pack) {
   if (!servers.has(pack)) {
-    const url = new URL(`./pkg/syntax-${pack}/rustaco_syntax_wasm.js`, import.meta.url);
-    servers.set(pack, import(url.href).then(async (m) => {
-      await m.default();
+    // A pack that fails to load answers null; the page then loads it itself and reports the
+    // failure (loadPack in rustaco.js).
+    const url = urls.packs[pack];
+    servers.set(pack, (url ? importModule(url) : Promise.reject(new Error('unknown pack'))).then((m) => {
       const server = new m.LanguageServer();
       live.set(pack, server);
       return server;
@@ -34,7 +50,7 @@ function loadServer(pack) {
 let editorModule = null;
 /** The editor module, for its text replicas (search). */
 function loadEditor() {
-  editorModule ??= import(new URL('./pkg/rustaco_web.js', import.meta.url).href).then(async (m) => { await m.default(); return m; });
+  editorModule ??= urls.editor ? importModule(urls.editor) : Promise.reject(new Error('no editor module'));
   return editorModule;
 }
 
@@ -83,6 +99,10 @@ function failed(messages, reason) {
 }
 
 async function handle(msg) {
+  if (msg.type === 'urls') {
+    urls = { editor: msg.editor, packs: msg.packs };
+    return;
+  }
   if (msg.type === 'lsp') {
     const server = await loadServer(msg.pack);
     let out = [];

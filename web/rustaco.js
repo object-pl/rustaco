@@ -7,6 +7,7 @@ import { Features } from './features.js';
 import { onDidChangeProviders, providersFor } from './languages.js';
 import { WebGLText } from './webgl-text.js';
 import { LspClient } from './lsp.js';
+import { packLoaders, packUrls } from './pkg/packs.js';
 
 export { languages, CompletionItemKind, SymbolKind, CancellationTokenSource } from './languages.js';
 
@@ -59,11 +60,27 @@ export async function knownLanguages() {
 
 const packModules = new Map();
 
-/** Loads the language module for `pack` once; resolves to the module or null when absent. */
+const packFailureListeners = new Set();
+
+/**
+ * Calls `fn` when a language module cannot be loaded (the file is missing, the server
+ * answers 404, a CSP or the network blocks it). The same failure is logged with
+ * `console.warn`, and the `setLanguage` that needed the module resolves to `false`.
+ */
+export function onDidFailLoadLanguage(fn) { return subscribe(packFailureListeners, fn); }
+
+/** Loads the language module for `pack` once; resolves to the module, or null when it fails. */
 function loadPack(pack) {
   if (!packModules.has(pack)) {
-    const url = new URL(`./pkg/syntax-${pack}/rustaco_syntax_wasm.js`, import.meta.url);
-    packModules.set(pack, import(url.href).then(async (m) => { await m.default(); return m; }).catch(() => null));
+    const load = packLoaders[pack] ? packLoaders[pack]() : Promise.reject(new Error('the pack is not part of this build'));
+    const url = packUrls[pack]?.wasm ?? `${pack} (not in this build)`;
+    packModules.set(pack, load.catch((error) => {
+      console.warn(`Rustaco: the language module "${pack}" failed to load (${url}); text of its languages is not highlighted.`, error);
+      for (const fn of [...packFailureListeners]) {
+        try { fn({ pack, url, error }); } catch (e) { console.error(e); }
+      }
+      return null;
+    }));
   }
   return packModules.get(pack);
 }
@@ -93,6 +110,15 @@ function syntaxWorker() {
     workerFailed = true;
     return null;
   }
+  // Literal URLs, which bundlers rewrite to the files they emit; see the worker's `urls`.
+  worker.postMessage({
+    type: 'urls',
+    editor: {
+      js: new URL('./pkg/rustaco_web.js', import.meta.url).href,
+      wasm: new URL('./pkg/rustaco_web_bg.wasm', import.meta.url).href,
+    },
+    packs: packUrls,
+  });
   worker.onmessage = (e) => {
     const m = e.data;
     if (m.type === 'lsp') {
@@ -706,6 +732,7 @@ export class RustacoEditor {
     ariaLabel = 'Editor content',
     textLayer = 'webgl',
     readOnly = false,
+    renderLineHighlight = 'line',
   } = {}) {
     this.container = container;
     this.canvas = document.createElement('canvas');
@@ -740,7 +767,7 @@ export class RustacoEditor {
     this.#setupTextLayer(textLayer, fontFamily, fontSize);
     this.setKeymap(keymap);
     this.options = { fontFamily, fontSize };
-    this.setOptions({ rulers, renderWhitespace, guides, occurrencesHighlight, bracketPairColorization, wordWrap, minimap, stickyScroll, readOnly });
+    this.setOptions({ rulers, renderWhitespace, guides, occurrencesHighlight, bracketPairColorization, wordWrap, minimap, stickyScroll, readOnly, renderLineHighlight });
     this.refreshFolding();
     this.model.editors.add(this);
     this.caretOn = true;
@@ -762,7 +789,8 @@ export class RustacoEditor {
    * Display options, Monaco's names: `rulers` (columns), `renderWhitespace` (`"none"` or
    * `"all"`), `guides` (indentation guides), `occurrencesHighlight`, `bracketPairColorization`,
    * `wordWrap` (`"off"` or `"on"`, wrapping at the editor's width), `minimap` (`{ enabled }`),
-   * `stickyScroll` (`{ enabled, maxLineCount }`), `readOnly` (the user's edits do nothing:
+   * `stickyScroll` (`{ enabled, maxLineCount }`), `renderLineHighlight` (`"line"`, the
+   * default, fills the caret's line; `"none"` leaves it unfilled), `readOnly` (the user's edits do nothing:
    * typing, pasting, cutting, dropping, undo, redo and edit commands; selection, copying,
    * find, navigation and the providers' hover still work. `setValue` and `applyEdits` change
    * the text anyway, and the model's other editors are not affected).
@@ -776,6 +804,7 @@ export class RustacoEditor {
     const o = this.options;
     this.core.setViewOptions(
       Uint32Array.from(o.rulers ?? []), o.renderWhitespace === 'all', !!o.guides, !!o.occurrencesHighlight && !this.occurrencesFromProvider,
+      o.renderLineHighlight !== 'none',
     );
     this.core.setReadOnly(!!o.readOnly);
     this.input.setAttribute('aria-readonly', o.readOnly ? 'true' : 'false');

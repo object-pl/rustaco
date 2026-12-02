@@ -6,6 +6,8 @@
     "test": "playwright test --grep-invert @perf && playwright test --grep @perf --workers=1"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.0"
+    "@playwright/test": "^1.65.0",
+    "vite": "^7.0.0",
+    "webpack": "^5.100.0"
   }
 }
