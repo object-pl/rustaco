@@ -122,6 +122,7 @@ async function check(page, root) {
 
 test.describe('bundlers', () => {
   test.skip(({ browserName }) => browserName !== 'chromium', 'the build is the same for every browser');
+  test.describe.configure({ mode: 'serial' });
   test.setTimeout(10 * 60 * 1000);
   test.afterAll(() => rmSync(work, { recursive: true, force: true }));
 
