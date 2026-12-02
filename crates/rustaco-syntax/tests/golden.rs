@@ -75,6 +75,6 @@ fn every_language_matches_its_golden_file() {
         checked.push(info.id);
     }
     checked.sort();
-    assert_eq!(checked.len(), 20, "languages checked: {checked:?}");
+    assert_eq!(checked.len(), 22, "languages checked: {checked:?}");
     assert!(failures.is_empty(), "{} golden files differ:\n{}", failures.len(), failures.join("\n"));
 }

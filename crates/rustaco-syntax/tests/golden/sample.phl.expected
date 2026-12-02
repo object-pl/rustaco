@@ -1,0 +1,27 @@
+  1: # Order handling for a small workshop (sample data).=comment
+  2: use=keyword  magazyn=namespace  :=punctuation.delimiter  ,=punctuation.delimiter  as=keyword
+  3: 
+  4: token=keyword  oferta=type  :=punctuation.delimiter  text=type.builtin  of=constant  zamowienie=constant
+  5: start=keyword
+  6: nowy=constant  ->=operator  zakwalifikowana=constant
+  7: zakwalifikowana=constant  ->=operator  zaakceptowana=type  [=punctuation.bracket  typ=property  ==operator  "audyt"=string  ]=punctuation.bracket
+  8: zaakceptowana=constant  ->=operator  wyslana=constant
+  9: terminate=keyword
+ 10: end=keyword
+ 11: 
+ 12: actor=keyword  klient=type  "Klient"=string
+ 13: can=keyword  kup=function  :=punctuation.delimiter  oferta=type  [=punctuation.bracket  szkic=constant  ]=punctuation.bracket  ->=operator  oferta=type  [=punctuation.bracket  zamowione=constant  ]=punctuation.bracket
+ 14: end=keyword
+ 15: 
+ 16: actor=keyword  cnc-1=type  #machine=attribute
+ 17: can=keyword  frezuj=function  :=punctuation.delimiter  [=punctuation.bracket  aktywny=constant  ]=punctuation.bracket  ->=operator  [=punctuation.bracket  wolny=constant  ]=punctuation.bracket
+ 18: end=keyword
+ 19: 
+ 20: actor=keyword  system=type  :=punctuation.delimiter  magazyn::zamowienia=namespace
+ 21: can=keyword  realizuj=function  :=punctuation.delimiter  magazyn::zamowienia=namespace  [=punctuation.bracket  zaplacone=constant  ]=punctuation.bracket
+ 22: end=keyword
+ 23: 
+ 24: scenario=keyword  rok=type
+ 25: horizon=keyword  52w=number
+ 26: seed=keyword  3=number
+ 27: end=keyword

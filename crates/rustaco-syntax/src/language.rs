@@ -188,7 +188,36 @@ static LANGUAGES: &[LanguageDef] = &[
     #[cfg(feature = "markdown")]
     language!("markdown_inline", tree_sitter_md::INLINE_LANGUAGE, [tree_sitter_md::HIGHLIGHT_QUERY_INLINE],
         injections: [tree_sitter_md::INJECTION_QUERY_INLINE]),
+    #[cfg(feature = "wgsl")]
+    language!("wgsl", vendored::WGSL, [vendored::WGSL_HIGHLIGHTS]),
+    #[cfg(feature = "phl")]
+    language!("phl", vendored::PHL, [vendored::PHL_HIGHLIGHTS]),
 ];
+
+/// Grammars vendored as C sources in `grammars/`, compiled by `build.rs`.
+#[cfg(any(feature = "wgsl", feature = "phl"))]
+mod vendored {
+    use tree_sitter_language::LanguageFn;
+
+    #[cfg(feature = "wgsl")]
+    unsafe extern "C" {
+        fn tree_sitter_wgsl() -> *const ();
+    }
+    #[cfg(feature = "phl")]
+    unsafe extern "C" {
+        fn tree_sitter_phl() -> *const ();
+    }
+
+    // SAFETY: the generated parsers export these functions with this signature.
+    #[cfg(feature = "wgsl")]
+    pub const WGSL: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_wgsl) };
+    #[cfg(feature = "wgsl")]
+    pub const WGSL_HIGHLIGHTS: &str = include_str!("../grammars/wgsl/highlights.scm");
+    #[cfg(feature = "phl")]
+    pub const PHL: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_phl) };
+    #[cfg(feature = "phl")]
+    pub const PHL_HIGHLIGHTS: &str = include_str!("../grammars/phl/highlights.scm");
+}
 
 /// The languages compiled into this build.
 pub fn languages() -> &'static [LanguageDef] {

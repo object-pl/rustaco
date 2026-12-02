@@ -2,7 +2,7 @@
 
 Rust crate dependencies are checked by `cargo deny check` against the license allowlist in ARCHITECTURE.md. This file lists the components whose code or data is compiled into the shipped WASM modules and native builds beyond ordinary crate dependencies: the tree-sitter runtime, the grammars, and the highlight queries that come with them. License texts are in [licenses/](licenses/); `scripts/build-web.sh` copies them next to the browser modules.
 
-Every highlight query used comes from the grammar's own repository and carries the grammar's license. No queries from Helix (MPL-2.0) or nvim-treesitter are bundled.
+Every highlight query used comes from the grammar's own repository and carries the grammar's license (the WGSL query has renamed captures, see below). No queries from Helix (MPL-2.0) or nvim-treesitter are bundled.
 
 | Component | Version | License | Source | In browser build |
 |---|---|---|---|---|
@@ -25,6 +25,10 @@ Every highlight query used comes from the grammar's own repository and carries t
 | tree-sitter-yaml | 0.7.2 | MIT | https://github.com/tree-sitter-grammars/tree-sitter-yaml | syntax-yaml |
 | tree-sitter-md | 0.5.4 | MIT | https://github.com/tree-sitter-grammars/tree-sitter-markdown | syntax-markdown |
 | tree-sitter-sequel | 0.3.13 | MIT | https://github.com/derekstride/tree-sitter-sql | no (native builds only) |
+| tree-sitter-wgsl, commit 40259f3 of https://github.com/szebniok/tree-sitter-wgsl (parser.c and scanner.c as generated there; no crate version, the crates.io crate of that name is a different, CC0 grammar built for tree-sitter 0.20; highlight query changed, see `crates/rustaco-syntax/grammars/README.md`) | 0.1.0 (package.json) | MIT | https://github.com/szebniok/tree-sitter-wgsl | syntax-wgsl |
+| tree-sitter-phl, commit 7765583 of the Phenome Language grammar (parser.c, grammar.js and highlights.scm unchanged) | 0.1.0 | MIT | local repository of the project's owner, not published | syntax-phl |
+
+Both grammars are vendored as C sources in `crates/rustaco-syntax/grammars/` and compiled by `crates/rustaco-syntax/build.rs`; licence texts are `licenses/tree-sitter-wgsl.LICENSE` and `licenses/tree-sitter-phl.LICENSE`.
 
 ## TextMate grammars
 

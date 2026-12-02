@@ -1,0 +1,27 @@
+# Order handling for a small workshop (sample data).
+use magazyn: zamowienie, dostawa as dlv
+
+token oferta: text of zamowienie
+  start
+  nowy -> zakwalifikowana
+  zakwalifikowana -> zaakceptowana [typ = "audyt"]
+  zaakceptowana -> wyslana
+  terminate
+end
+
+actor klient "Klient"
+  can kup: oferta[szkic] -> oferta[zamowione]
+end
+
+actor cnc-1 #machine
+  can frezuj: [aktywny] -> [wolny]
+end
+
+actor system: magazyn::zamowienia
+  can realizuj: magazyn::zamowienia[zaplacone]
+end
+
+scenario rok
+  horizon 52w
+  seed 3
+end
