@@ -11,8 +11,6 @@
 // Search and diff work on text replicas that follow the page's edits (`openText`, `edit`);
 // every reply carries the model version it was computed for.
 
-import { packs } from './pkg/packs.js';
-
 const SLICE_MS = 20;
 
 /** Language servers by pack: a promise of the server, or null when the module is missing. */
@@ -20,11 +18,27 @@ const servers = new Map();
 /** Servers that loaded, for the parse loop. */
 const live = new Map();
 
+/**
+ * Where the modules are: `{ editor: { js, wasm }, packs: { id: { js, wasm } } }`, the first
+ * message the page sends. The page resolves the URLs with literal `new URL(..., import.meta.url)`,
+ * which a bundler rewrites to the files it emitted; the worker only imports what it is told.
+ * That keeps the worker free of bundler-visible dynamic imports, so Vite may build it as IIFE.
+ */
+let urls = { editor: null, packs: {} };
+
+/** Imports the module at `url.js` and starts its wasm at `url.wasm`. */
+async function importModule(url) {
+  const m = await import(/* @vite-ignore */ /* webpackIgnore: true */ url.js);
+  await m.default({ module_or_path: url.wasm });
+  return m;
+}
+
 function loadServer(pack) {
   if (!servers.has(pack)) {
     // A pack that fails to load answers null; the page then loads it itself and reports the
     // failure (loadPack in rustaco.js).
-    servers.set(pack, (packs[pack] ? packs[pack].load() : Promise.reject(new Error('unknown pack'))).then((m) => {
+    const url = urls.packs[pack];
+    servers.set(pack, (url ? importModule(url) : Promise.reject(new Error('unknown pack'))).then((m) => {
       const server = new m.LanguageServer();
       live.set(pack, server);
       return server;
@@ -36,8 +50,7 @@ function loadServer(pack) {
 let editorModule = null;
 /** The editor module, for its text replicas (search). */
 function loadEditor() {
-  // A literal path, so that bundlers follow it.
-  editorModule ??= import('./pkg/rustaco_web.js').then(async (m) => { await m.default(); return m; });
+  editorModule ??= urls.editor ? importModule(urls.editor) : Promise.reject(new Error('no editor module'));
   return editorModule;
 }
 
@@ -86,6 +99,10 @@ function failed(messages, reason) {
 }
 
 async function handle(msg) {
+  if (msg.type === 'urls') {
+    urls = { editor: msg.editor, packs: msg.packs };
+    return;
+  }
   if (msg.type === 'lsp') {
     const server = await loadServer(msg.pack);
     let out = [];

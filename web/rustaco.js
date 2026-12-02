@@ -7,7 +7,7 @@ import { Features } from './features.js';
 import { onDidChangeProviders, providersFor } from './languages.js';
 import { WebGLText } from './webgl-text.js';
 import { LspClient } from './lsp.js';
-import { packs } from './pkg/packs.js';
+import { packLoaders, packUrls } from './pkg/packs.js';
 
 export { languages, CompletionItemKind, SymbolKind, CancellationTokenSource } from './languages.js';
 
@@ -72,9 +72,8 @@ export function onDidFailLoadLanguage(fn) { return subscribe(packFailureListener
 /** Loads the language module for `pack` once; resolves to the module, or null when it fails. */
 function loadPack(pack) {
   if (!packModules.has(pack)) {
-    const entry = packs[pack];
-    const url = entry?.wasmUrl ?? `${pack} (not in this build)`;
-    const load = entry ? entry.load() : Promise.reject(new Error('the pack is not part of this build'));
+    const load = packLoaders[pack] ? packLoaders[pack]() : Promise.reject(new Error('the pack is not part of this build'));
+    const url = packUrls[pack]?.wasm ?? `${pack} (not in this build)`;
     packModules.set(pack, load.catch((error) => {
       console.warn(`Rustaco: the language module "${pack}" failed to load (${url}); text of its languages is not highlighted.`, error);
       for (const fn of [...packFailureListeners]) {
@@ -111,6 +110,15 @@ function syntaxWorker() {
     workerFailed = true;
     return null;
   }
+  // Literal URLs, which bundlers rewrite to the files they emit; see the worker's `urls`.
+  worker.postMessage({
+    type: 'urls',
+    editor: {
+      js: new URL('./pkg/rustaco_web.js', import.meta.url).href,
+      wasm: new URL('./pkg/rustaco_web_bg.wasm', import.meta.url).href,
+    },
+    packs: packUrls,
+  });
   worker.onmessage = (e) => {
     const m = e.data;
     if (m.type === 'lsp') {

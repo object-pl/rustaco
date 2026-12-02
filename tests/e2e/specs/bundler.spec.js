@@ -88,6 +88,8 @@ async function check(page, root) {
     const ready = await page.evaluate(() => window.done);
     expect(ready).toEqual([true, true]);
     expect(await page.evaluate(() => window.failures)).toEqual([]);
+    // The language modules run in the worker: its link to each model exists.
+    expect(await page.evaluate(() => [window.editors.a, window.editors.b].map((e) => !!e.getModel().syntax))).toEqual([true, true]);
 
     // Pixels of the canvas: highlighted text has several text colours, plain text one.
     const colours = await page.evaluate(async () => {
@@ -130,8 +132,6 @@ test.describe('bundlers', () => {
       root: dir,
       configFile: false,
       logLevel: 'warn',
-      // The editor's worker imports the language modules, so it is built as ES modules.
-      worker: { format: 'es' },
       build: { outDir: 'dist', assetsInlineLimit: 0 },
     });
     const assets = readdirSync(join(dir, 'dist/assets'));
