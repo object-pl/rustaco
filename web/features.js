@@ -35,6 +35,14 @@ async function askAll(kind, model, token, method, ...args) {
   return token.isCancellationRequested ? null : lists.flat();
 }
 
+/** The hover text of a marker: its message, then `source(code)`. */
+function markerText(m) {
+  const tag = `${m.source ?? ''}${m.code != null ? `(${m.code})` : ''}`;
+  return tag ? `${m.message}
+
+${tag}` : m.message;
+}
+
 /** A range from a provider result: `{ start, end }` itself or a `{ range }` wrapper. */
 const rangeOf = (r) => (r && 'range' in r ? r.range : r);
 
@@ -117,6 +125,8 @@ export class Features {
       'editor.action.formatDocument': () => this.format(),
       'editor.action.quickFix': () => this.quickFix(),
       'editor.action.quickOutline': () => this.quickOutline(),
+      'editor.action.marker.next': () => this.gotoMarker(1),
+      'editor.action.marker.prev': () => this.gotoMarker(-1),
     };
     const action = actions[command];
     if (!action) return false;
@@ -151,14 +161,19 @@ export class Features {
     const result = await ask('hover', this.model, this.token('hover'), 'provideHover', offset);
     if (asked !== this.request) return;
     this.hideHover();
-    if (!result) return;
-    const contents = Array.isArray(result.contents) ? result.contents : [result.contents];
+    // Markers (diagnostics from the host or the LSP client) come first, then the provider's text.
+    const markers = this.model.markersAt(offset);
+    if (!result && !markers.length) return;
+    const contents = [
+      ...markers.map(markerText),
+      ...(result ? (Array.isArray(result.contents) ? result.contents : [result.contents]) : []),
+    ];
     const box = this.#box('tooltip', 'Hover');
     contents.forEach((c, i) => {
       if (i > 0) box.append(document.createElement('hr'));
       renderMarkdown(box, c?.value ?? c, 'monospace');
     });
-    const range = rangeOf(result) ?? { start: offset, end: offset + 1 };
+    const range = (result && rangeOf(result)) ?? markers[0]?.range ?? { start: offset, end: offset + 1 };
     const widget = { domNode: box, position: range.start, preference: 'above' };
     this.hover = { widget, range, pointerInside: false };
     box.addEventListener('mouseenter', () => { if (this.hover) this.hover.pointerInside = true; });
@@ -307,6 +322,7 @@ export class Features {
 
   async rename() {
     const e = this.editor;
+    if (e.options.readOnly) return;
     const offset = e.core.selections()[1];
     let target = null;
     const token = this.token('renameLocation');
@@ -351,7 +367,24 @@ export class Features {
     input.addEventListener('blur', () => finish(false));
   }
 
+  /**
+   * Moves the caret to the next (`dir` 1) or previous (-1) marker of the model, wrapping
+   * around at the ends, and shows its hover.
+   */
+  gotoMarker(dir) {
+    const list = this.model.getMarkers();
+    if (!list.length) return false;
+    const head = this.editor.core.selections()[1];
+    const target = dir > 0
+      ? (list.find((m) => m.range.start > head) ?? list[0])
+      : (list.findLast((m) => m.range.start < head) ?? list[list.length - 1]);
+    this.editor.setSelections([{ anchor: target.range.start, head: target.range.start }]);
+    this.showHover(target.range.start);
+    return true;
+  }
+
   async format() {
+    if (this.editor.options.readOnly) return;
     const o = this.editor.getModel();
     const edits = await ask('formatting', o, this.token('formatting'), 'provideDocumentFormattingEdits', { tabSize: 4, insertSpaces: true });
     this.applyEdits(edits);
@@ -416,7 +449,7 @@ export class Features {
     if (!actions.length) { this.#flash('No code actions available', e.core.selections()[1]); return; }
     this.quickPick(actions.map((a) => ({ label: a.title, action: a })), (item) => {
       const a = item.action;
-      if (a.edits) this.applyEdits(a.edits);
+      if (a.edits && !e.options.readOnly) this.applyEdits(a.edits);
       a.command?.(e);
     }, 'Code actions');
   }

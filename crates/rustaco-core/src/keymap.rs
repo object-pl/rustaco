@@ -233,6 +233,8 @@ const SHARED: &[Entry] = &[
     ("shift+alt+left", "editor.action.smartSelect.shrink", None),
     ("f3", "editor.action.nextMatchFindAction", None),
     ("shift+f3", "editor.action.previousMatchFindAction", None),
+    ("f8", "editor.action.marker.next", None),
+    ("shift+f8", "editor.action.marker.prev", None),
 ];
 
 const WINDOWS_LINUX: &[Entry] = &[

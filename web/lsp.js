@@ -5,7 +5,7 @@
 // transport (a WebSocket to a server bridge, or any object with `send` and `onMessage`),
 // keeps the promises, shows diagnostics as squiggles and registers the editor's providers.
 
-import { defineDecorationType, languages, lspSession, lspSessionNow } from './rustaco.js';
+import { MarkerSeverity, languages, lspSession, lspSessionNow } from './rustaco.js';
 
 /** A transport over a WebSocket carrying one JSON-RPC message per text frame. */
 export function webSocketTransport(url) {
@@ -36,17 +36,6 @@ export function toOffset(model, position) {
   return utf16.toOffset(model.core, JSON.stringify(position));
 }
 
-let diagnosticTypes = null;
-async function diagnosticType(severity) {
-  diagnosticTypes ??= Promise.all([
-    defineDecorationType({ underline: 'wavy', underlineColor: '#f14c4c', overviewRuler: '#f14c4c', gutter: '#f14c4c' }),
-    defineDecorationType({ underline: 'wavy', underlineColor: '#cca700', overviewRuler: '#cca700' }),
-    defineDecorationType({ underline: 'dotted', underlineColor: '#3794ff' }),
-    defineDecorationType({ underline: 'dotted', underlineColor: '#888888' }),
-  ]);
-  return (await diagnosticTypes)[Math.min(Math.max((severity ?? 1) - 1, 0), 3)];
-}
-
 /**
  * Starts a client: `initialize` over `transport`, then providers for `languageId`
  * registered for the capabilities the server announced. Returns the client; `attach(model,
@@ -67,7 +56,7 @@ export class LspClient {
     this.session = session;
     /** Requests waiting for an answer: id -> { resolve, reject, model }. */
     this.pending = new Map();
-    /** Attached models: model -> { uri, handle, diagnostics, collection, off }. */
+    /** Attached models: model -> { uri, handle, diagnostics, off }. */
     this.docs = new Map();
     this.byUri = new Map();
     this.disposables = [];
@@ -78,6 +67,9 @@ export class LspClient {
     this.onNotification = null;
     transport.onMessage((text) => this.#receive(text));
   }
+
+  /** The owner of this client's diagnostics among the model's markers. */
+  get #markerOwner() { return `lsp:${this.languageId}`; }
 
   /** Sends what the session queued. */
   #flush() {
@@ -189,7 +181,7 @@ export class LspClient {
   /** Opens `model` on the server as `uri` (in `languageId`) and keeps it in sync. */
   attach(model, uri, languageId = this.languageId) {
     const handle = this.session.open(model.core, uri, languageId);
-    const doc = { uri, handle, collection: model.createDecorationsCollection() };
+    const doc = { uri, handle };
     this.docs.set(model, doc);
     this.byUri.set(uri, model);
     doc.off = model.onDidChangeContent(() => this.sync(model));
@@ -201,7 +193,7 @@ export class LspClient {
     const doc = this.docs.get(model);
     if (!doc) return;
     doc.off?.();
-    doc.collection.clear();
+    model.setMarkers(this.#markerOwner, []);
     this.session.close(doc.handle);
     this.#flush();
     this.docs.delete(model);
@@ -224,9 +216,14 @@ export class LspClient {
     // Ranges come one char wide at least and severities within 1 to 4 (LspSession).
     doc.diagnostics = JSON.parse(this.session.diagnostics(uri, model.core))
       .map((d) => ({ message: d.message, severity: d.severity, offsets: { start: d.start, end: d.end } }));
-    const list = [];
-    for (const d of doc.diagnostics) list.push({ ...d.offsets, type: await diagnosticType(d.severity) });
-    doc.collection.set(list);
+    // The diagnostics are the model's markers of this client, drawn and hovered like any marker.
+    // LSP severities 1 to 4 (error, warning, information, hint) become marker severities.
+    const severity = [MarkerSeverity.Error, MarkerSeverity.Warning, MarkerSeverity.Info, MarkerSeverity.Hint];
+    await model.setMarkers(this.#markerOwner, doc.diagnostics.map((d) => ({
+      severity: severity[Math.min(Math.max((d.severity ?? 1) - 1, 0), 3)],
+      message: d.message,
+      range: d.offsets,
+    })));
   }
 
   /** The char range of an LSP range in `model`. */
@@ -278,14 +275,12 @@ export class LspClient {
     const id = languageId;
     const mark = (provider) => (fallback ? Object.assign(provider, { fallback: true }) : provider);
     const reg = (cap, register) => { if (c[cap] && (!only || only.has(cap))) this.disposables.push(register()); };
-    const diagnosticsAt = (model, start, end) => (this.docs.get(model)?.diagnostics ?? [])
-      .filter((d) => d.offsets.start <= end && start <= d.offsets.end);
 
     reg('hoverProvider', () => languages.registerHoverProvider(id, mark({
       provideHover: async (model, offset, token) => {
         const result = await this.#ask('hover', model, token, offset);
-        const contents = [...diagnosticsAt(model, offset, offset).map((d) => d.message), ...(result?.contents ?? [])];
-        return contents.length ? { contents, range: result?.range } : null;
+        // The diagnostics under the pointer join the hover as markers (see Features).
+        return result?.contents?.length ? { contents: result.contents, range: result.range } : null;
       },
     })));
     reg('completionProvider', () => languages.registerCompletionItemProvider(id, mark({

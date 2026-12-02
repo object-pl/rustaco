@@ -32,6 +32,7 @@ Monaco's default editor keybindings (Windows and Linux keys; macOS uses Cmd wher
 | Escape | remove secondary cursors / clear selection | done |
 | Shift+Alt+Right / Shift+Alt+Left | expand / shrink selection | done |
 | F3 / Shift+F3 | next / previous match | done |
+| F8 / Shift+F8 | next / previous marker (`setModelMarkers` and LSP diagnostics) | done |
 | Ctrl+K Ctrl+X | trim trailing whitespace | done |
 | Ctrl+F / Ctrl+H | find / replace widget | done |
 | Ctrl+G | go to line | phase 6 |

@@ -1,0 +1,76 @@
+<!doctype html>
+<html>
+<head>
+  <link rel="icon" href="favicon.ico">
+  <meta charset="utf-8">
+  <title>Rustaco: markers and read-only mode</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #1e1e1e; color: #ccc; font: 13px system-ui, sans-serif; }
+    #bar { position: absolute; left: 0; right: 0; top: 0; height: 32px; display: flex; gap: 12px; align-items: center; padding: 0 12px; }
+    #root { position: absolute; left: 0; right: 0; top: 32px; bottom: 0; }
+  </style>
+</head>
+<body>
+  <div id="bar">
+    <label><input id="readonly" type="checkbox"> read-only</label>
+    <span>F8 and Shift+F8 go to the next and previous marker; hover a squiggle for its message.</span>
+  </div>
+  <div id="root"></div>
+  <script type="module">
+    import { createEditor, languages, setModelMarkers, MarkerSeverity } from './rustaco.js';
+
+    const program = `// TODO: replace the constant
+const limit = 10;
+var legacy = limit * 2;
+console.log(legacy); // FIXME: remove
+`;
+    const editor = await createEditor(document.getElementById('root'), { value: program, language: 'javascript' });
+    const model = editor.getModel();
+    window.editor = editor;
+
+    // A checker that owns the "lint" markers: `var` is an error, TODO and FIXME are warnings.
+    // It runs after every change and sets the owner's whole list again.
+    function lint() {
+      const text = model.getValue();
+      const markers = [];
+      for (const m of text.matchAll(/\bvar\b/g)) {
+        markers.push({
+          severity: MarkerSeverity.Error,
+          message: 'Use let or const instead of var.',
+          range: { start: m.index, end: m.index + 3 },
+          source: 'lint',
+          code: 'no-var',
+        });
+      }
+      for (const m of text.matchAll(/\b(TODO|FIXME)\b/g)) {
+        markers.push({
+          severity: MarkerSeverity.Warning,
+          message: `${m[1]} comment`,
+          range: { start: m.index, end: m.index + m[1].length },
+          source: 'lint',
+        });
+      }
+      return setModelMarkers(model, 'lint', markers);
+    }
+    model.onDidChangeContent(lint);
+    await lint();
+
+    // A second owner: its markers coexist with the first, and clearing one leaves the other.
+    await setModelMarkers(model, 'style', [
+      { severity: MarkerSeverity.Info, message: 'A shorter name reads better.', range: { start: 52, end: 58 } },
+    ]);
+
+    // A hover provider still answers; its text is shown below the markers' messages.
+    languages.registerHoverProvider('javascript', {
+      provideHover: (m, offset) => (m.getTextRange(offset, offset + 5) === 'limit'
+        ? { contents: '`limit`: a constant', range: { start: offset, end: offset + 5 } }
+        : null),
+    });
+
+    document.getElementById('readonly').addEventListener('change', (e) => {
+      editor.setOptions({ readOnly: e.target.checked });
+    });
+    editor.focus();
+  </script>
+</body>
+</html>

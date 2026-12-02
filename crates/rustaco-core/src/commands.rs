@@ -719,6 +719,9 @@ impl Editor<'_> {
     /// Replaces every match of `searcher` with `replacement` (capture groups in regex mode)
     /// as one undo step. Returns the number of replacements.
     pub fn replace_all(&mut self, searcher: &Searcher, replacement: &str, regex_mode: bool) -> usize {
+        if self.cursors.read_only() {
+            return 0;
+        }
         let rope = self.model.rope.clone();
         let matches = searcher.find_all(&rope, None);
         let edits: Vec<Edit> = matches

@@ -605,6 +605,14 @@ impl Model {
         model.decorations.set_each(owner, Stickiness::NeverGrows, items);
     }
 
+    /// The decorations of `owner` as they are now, after the edits since
+    /// [`Model::set_decorations`]: start and end char offsets per decoration, in order of start.
+    #[wasm_bindgen(js_name = decorationRanges)]
+    pub fn decoration_ranges(&self, owner: u32) -> Vec<u32> {
+        let model = self.inner.borrow();
+        model.decorations.of_owner(owner).iter().flat_map(|d| [d.range.start as u32, d.range.end as u32]).collect()
+    }
+
     #[wasm_bindgen(js_name = getValue)]
     pub fn get_value(&self) -> String {
         self.inner.borrow().text()
@@ -945,6 +953,8 @@ const FRONTEND_COMMANDS: &[&str] = &[
     "editor.action.showHover",
     "editor.action.quickFix",
     "editor.action.quickOutline",
+    "editor.action.marker.next",
+    "editor.action.marker.prev",
 ];
 
 #[wasm_bindgen]
@@ -1505,6 +1515,21 @@ impl Editor {
         self.view.set_minimap(if on { MINIMAP_WIDTH } else { 0.0 });
     }
 
+    /// Makes this editor read-only: typing, pasting, cutting, edit commands, snippets, undo
+    /// and redo, and dragging text do nothing. Selection, copy, find and navigation work;
+    /// `applyEdits` and replacing the model's text still change the text.
+    #[wasm_bindgen(js_name = setReadOnly)]
+    pub fn set_read_only(&mut self, on: bool) {
+        self.cursors.set_read_only(on);
+        self.text_drag = None;
+    }
+
+    /// Whether the editor is read-only.
+    #[wasm_bindgen(js_name = readOnly)]
+    pub fn read_only(&self) -> bool {
+        self.cursors.read_only()
+    }
+
     /// Turns word wrap at the editor's width on or off.
     #[wasm_bindgen(js_name = setWordWrap)]
     pub fn set_word_wrap(&mut self, on: bool) {
@@ -1666,6 +1691,9 @@ impl Editor {
     /// Replaces the selected match and moves to the next one.
     #[wasm_bindgen(js_name = replaceOne)]
     pub fn replace_one(&mut self, replacement: &str) -> bool {
+        if self.cursors.read_only() {
+            return false;
+        }
         let primary = self.selections_primary();
         let Some((query, searcher)) = &self.find else { return false };
         let regex = query.regex;
@@ -1884,6 +1912,9 @@ impl Editor {
     /// `after` chars behind it with `text`, as a snippet when `snippet` is true.
     #[wasm_bindgen(js_name = acceptCompletion)]
     pub fn accept_completion(&mut self, before: u32, after: u32, text: &str, snippet: bool) {
+        if self.cursors.read_only() {
+            return;
+        }
         let parsed = snippet.then(|| self.parse_snippet(text));
         self.edit(|ed| {
             let len = ed.model().len_chars();
@@ -2246,7 +2277,8 @@ impl Editor {
             return;
         }
         // A press inside a selection may start dragging the selected text.
-        if clicks <= 1 && !shift && !alt {
+        // (Not in a read-only editor: the text could not be moved.)
+        if clicks <= 1 && !shift && !alt && !self.cursors.read_only() {
             let model = self.model.borrow();
             self.view.sync(&model);
             self.cursors.sync(&model);

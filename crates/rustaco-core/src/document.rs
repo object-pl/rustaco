@@ -70,6 +70,18 @@ impl Document {
         self.cursors.selections()
     }
 
+    /// Whether the user's edits are refused; see [`Cursors::set_read_only`].
+    pub fn read_only(&self) -> bool {
+        self.cursors.read_only()
+    }
+
+    /// Refuses (or allows again) typing, pasting, cutting, edit commands and undo/redo.
+    /// Selection, copy and navigation keep working; [`Document::apply_edits`] and
+    /// [`Document::set_text`] still change the text.
+    pub fn set_read_only(&mut self, read_only: bool) {
+        self.cursors.set_read_only(read_only);
+    }
+
     pub fn can_undo(&self) -> bool {
         self.model.can_undo()
     }

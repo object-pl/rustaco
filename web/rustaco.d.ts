@@ -143,6 +143,45 @@ export interface DecorationTypeOptions {
 /** Defines how a kind of decoration draws; the result goes into `Decoration.type`. */
 export function defineDecorationType(options?: DecorationTypeOptions): Promise<number>;
 
+/** Marker severities, numbered as in Monaco. */
+export const MarkerSeverity: { readonly Hint: 1; readonly Info: 2; readonly Warning: 4; readonly Error: 8 };
+export type MarkerSeverityValue = 1 | 2 | 4 | 8;
+
+/** A problem to show in the text: a squiggle under `range` and a hover with `message`. */
+export interface Marker {
+  severity: MarkerSeverityValue;
+  message: string;
+  /** Char offsets. An empty range covers the char at `start`. */
+  range: Range;
+  /** Where the problem comes from, such as `"eslint"`; shown after the message. */
+  source?: string;
+  /** The rule or error code; shown after the source in parentheses. */
+  code?: string | number;
+}
+
+/** A marker as `getModelMarkers` returns it: with its owner and its range as it is now. */
+export interface ModelMarker extends Marker {
+  owner: string;
+}
+
+/**
+ * Sets the markers `owner` shows in `model`, replacing that owner's earlier ones; an empty
+ * list removes them. Like Monaco's `editor.setModelMarkers(model, owner, markers)`, with char
+ * offsets instead of line and column (`model.offsetAt({ line, column })` converts).
+ *
+ * Markers draw in every editor of the model, in the style of the LSP client's diagnostics
+ * (wavy red for errors, wavy yellow for warnings, dotted blue and grey for info and hints),
+ * join the hover next to a hover provider's text, and are the stops of
+ * `editor.action.marker.next` and `editor.action.marker.prev` (F8, Shift+F8). Markers of
+ * different owners coexist, and markers move with edits until their owner sets them again.
+ * The LSP client's diagnostics are markers of the owner `lsp:<languageId>`. Resolves when the
+ * squiggles are drawn.
+ */
+export function setModelMarkers(model: RustacoModel, owner: string, markers: Marker[]): Promise<void>;
+
+/** The markers of `model` in order of position; with `owner`, only that owner's. */
+export function getModelMarkers(model: RustacoModel, owner?: string): ModelMarker[];
+
 export interface Decoration {
   start: number;
   end: number;
@@ -153,6 +192,8 @@ export interface Decoration {
 export interface DecorationsCollection {
   set(decorations: Decoration[]): void;
   clear(): void;
+  /** The ranges now, in order of position, moved by the edits since `set`. */
+  getRanges(): Range[];
 }
 
 export class RustacoModel {
@@ -169,6 +210,10 @@ export class RustacoModel {
   /** Moves this model's language module into the worker or back to the main thread. */
   setWorkerEnabled(on: boolean): Promise<boolean>;
   createDecorationsCollection(decorations?: Decoration[]): DecorationsCollection;
+  /** `setModelMarkers(this, owner, markers)`. */
+  setMarkers(owner: string, markers: Marker[]): Promise<void>;
+  /** `getModelMarkers(this, owner)`. */
+  getMarkers(owner?: string): ModelMarker[];
   /** Calls `fn` after every text change; returns a function that removes the listener. */
   onDidChangeContent(fn: () => void): Subscription;
 }
@@ -212,6 +257,13 @@ export interface ViewOptions {
   quickSuggestions?: boolean;
   /** Longest paste accepted, in UTF-16 units (default 50,000,000); longer ones are refused. */
   maxPasteLength?: number;
+  /**
+   * The user cannot change the text: typing, pasting, cutting, dropping, undo, redo, edit
+   * commands, snippets, completion and rename do nothing. Selection, copying, find,
+   * navigation and providers such as hover still work. `setValue` still
+   * changes the text, and other editors on the same model are not affected. Default false.
+   */
+  readOnly?: boolean;
 }
 
 export interface Selection {

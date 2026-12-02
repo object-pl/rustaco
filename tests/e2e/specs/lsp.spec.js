@@ -26,6 +26,11 @@ test('a server over WebSocket: sync, diagnostics, hover, completion, definition,
 
   // Diagnostics arrive as squiggles; their message joins the hover.
   await expect.poll(() => page.evaluate(() => window.lsp.docs.get(window.editor.getModel()).diagnostics?.length)).toBe(1);
+  // They are the model's markers, owned by the client, so F8 and the marker hover cover them.
+  await expect.poll(() => page.evaluate(async () => {
+    const { getModelMarkers } = await import('/rustaco.js');
+    return getModelMarkers(window.editor.getModel()).map((m) => [m.owner.startsWith('lsp:'), m.message]);
+  })).toEqual([[true, expect.stringContaining('TODO')]]);
 
   // Edits reach the server incrementally: a new TODO is reported.
   await page.evaluate(() => window.editor.setSelections([{ anchor: 0, head: 0 }]));
