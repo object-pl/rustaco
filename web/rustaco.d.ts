@@ -215,6 +215,13 @@ export interface DecorationsCollection {
 }
 
 export class RustacoModel {
+  /**
+   * Frees the model and its side in the worker; a language module still loading is dropped
+   * when it arrives. Calling it again does nothing, and afterwards every other method does
+   * nothing. Dispose the editors that show the model first. A model passed to `createModel`
+   * stays yours to dispose; the model of an editor made from `value` is disposed with the editor.
+   */
+  dispose(): void;
   getValue(): string;
   setValue(text: string): void;
   /**
@@ -391,7 +398,14 @@ export class RustacoEditor {
    * Code's format, e.g. `'alt+f5'`) when given.
    */
   addCommand(id: string, handler: (editor: RustacoEditor) => void, keybinding?: string): Disposable;
-  /** Detaches the editor from its model and removes its DOM. */
+  /**
+   * Detaches the editor from its model, removes its DOM and cancels everything it started:
+   * the animation frame, its timers, the resize observer, the listeners on its canvas,
+   * textarea and `window`, and the hover, completion and code lens requests still waiting
+   * (their answers are dropped). A model made for the editor from `value` is disposed with it.
+   * Calling it again does nothing. Afterwards every other method does nothing too (it returns
+   * `undefined`, or a promise of `undefined`), except `getModel` and the `onDid...` subscriptions.
+   */
   dispose(): void;
   /** The editor drawn now, without the caret, as one canvas at device resolution (for tests and screenshots). */
   snapshot(): HTMLCanvasElement;

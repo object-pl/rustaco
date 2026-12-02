@@ -463,6 +463,7 @@ export async function createEditor(container, options = {}) {
 
 export class RustacoModel {
   constructor(value = '') {
+    this.disposed = false;
     this.core = new Model(value);
     this.editors = new Set();
     this.listeners = new Set();
@@ -494,6 +495,24 @@ export class RustacoModel {
   workerFailed() {
     this.link = null;
     if (this.syntax) this.setLanguage(this.language);
+  }
+
+  /**
+   * Frees the model and its side in the worker. A language module still loading is dropped
+   * when it arrives. Calling it again does nothing, and so does every other method of a
+   * disposed model. Editors that still show the model are not told: dispose them first.
+   */
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.link?.close();
+    this.link = null;
+    this.syntax = null;
+    this.highlighter?.free();
+    this.highlighter = null;
+    this.listeners.clear();
+    this.markerOwners?.clear();
+    this.core.free();
   }
 
   getValue() { return this.core.getValue(); }
@@ -552,6 +571,7 @@ export class RustacoModel {
     const link = pack ? this.workerLink() : null;
     if (link) {
       const opened = await link.openSyntax(id, pack);
+      if (this.disposed) return false;
       if (opened && this.language === id) {
         this.syntax = link;
         ok = true;
@@ -562,6 +582,7 @@ export class RustacoModel {
       }
     }
     const module = pack && !this.syntax ? await loadPack(pack) : null;
+    if (this.disposed) return false;
     if (module && this.language === id) {
       this.highlighter = new module.Highlighter(id, this.getValue());
       this.highlighterVersion = this.core.version();
@@ -666,7 +687,7 @@ export class RustacoModel {
     this.markerOwners.set(owner, entry);
     const draw = async () => {
       const types = await Promise.all(list.map((m) => markerType(m.severity)));
-      if (entry.seq !== seq) return;
+      if (this.disposed || entry.seq !== seq) return;
       entry.collection.set(list.map((m, i) => ({ ...m.range, type: types[i] })));
       entry.drawn = true;
     };
@@ -734,6 +755,14 @@ export class RustacoEditor {
     readOnly = false,
     renderLineHighlight = 'line',
   } = {}) {
+    /** Set by `dispose`; every continuation that comes later checks it. */
+    this.disposed = false;
+    /** Aborted by `dispose`: removes every event listener the editor added. */
+    this.abort = new AbortController();
+    /** Timeouts started by `#later`, cleared by `dispose`. */
+    this.timeouts = new Set();
+    /** The pending animation frame, 0 for none (set before anything can schedule one). */
+    this.frame = 0;
     this.container = container;
     this.canvas = document.createElement('canvas');
     this.canvas.style.cssText = 'display:block;width:100%;height:100%;cursor:text';
@@ -757,6 +786,8 @@ export class RustacoEditor {
     this.contentWidgets = new Set();
     this.nextZoneId = 1;
 
+    /** A model made for this editor goes with it. */
+    this.ownsModel = !model;
     this.model = model ?? new RustacoModel(value);
     this.ready = language ? this.model.setLanguage(language) : Promise.resolve(true);
     editors.add(this);
@@ -773,13 +804,13 @@ export class RustacoEditor {
     this.caretOn = true;
     this.focused = false;
     this.composing = false;
-    this.frame = 0;
     this.findRequest = 0;
     this.suggest = new SuggestController(this, widgetColors);
     this.features = new Features(this, widgetColors);
 
     this.#wire();
-    new ResizeObserver(() => this.#resize()).observe(container);
+    this.resizeObserver = new ResizeObserver(() => this.#resize());
+    this.resizeObserver.observe(container);
     this.#resize();
   }
 
@@ -824,7 +855,7 @@ export class RustacoEditor {
     const font = `${size}px ${family}`;
     this.fontRequest = font;
     await document.fonts?.load(font).catch(() => {});
-    if (this.fontRequest !== font) return;
+    if (this.disposed || this.fontRequest !== font) return;
     this.core.setFont(family, size);
     this.font = font;
     if (this.textLayer) { this.textLayer.fontFamily = family; this.textLayer.fontSize = size; }
@@ -895,6 +926,7 @@ export class RustacoEditor {
     if (!this.findActive) return;
     clearTimeout(this.findTimer);
     this.findTimer = setTimeout(() => {
+      if (this.disposed) return;
       const link = this.model.workerLink();
       if (link && this.findQuery) {
         // On a large file the search takes long; the worker runs it while typing goes on.
@@ -924,7 +956,7 @@ export class RustacoEditor {
     this.findQuery = { pattern, options };
     const asked = ++this.findRequest;
     const { matches, version } = await link.find(pattern, options);
-    if (asked !== this.findRequest || !this.findActive) return -1;
+    if (this.disposed || asked !== this.findRequest || !this.findActive) return -1;
     if (version !== this.model.core.version()) {
       // The text changed while the worker searched: search again.
       this.refreshFindSoon();
@@ -940,6 +972,7 @@ export class RustacoEditor {
   refreshFoldingSoon() {
     clearTimeout(this.foldTimer);
     this.foldTimer = setTimeout(() => {
+      if (this.disposed) return;
       this.refreshFolding();
       this.features.refreshCodeLens();
       this.features.refreshSemanticTokens();
@@ -959,6 +992,7 @@ export class RustacoEditor {
     if (folders.length) {
       Promise.all(folders.map(async (f) => { try { return (await f.provideFoldingRanges(this.model)) ?? []; } catch { return []; } }))
         .then((lists) => {
+          if (this.disposed) return;
           this.core.setFoldingRanges(Uint32Array.from(lists.flat().flatMap((r) => [r.start, r.end])), false);
           this.schedule();
         });
@@ -968,6 +1002,7 @@ export class RustacoEditor {
     if (s) {
       if (!s.hasTree) { this.core.refreshFoldingRanges(); return; }
       s.folding().then(({ ranges, version }) => {
+        if (this.disposed) return;
         if (version !== this.model.core.version()) { this.refreshFoldingSoon(); return; }
         this.core.setTreeFoldingRanges(Uint32Array.from(ranges));
         this.schedule();
@@ -1145,17 +1180,41 @@ export class RustacoEditor {
   /** Calls `fn` after every text change, from this or any other editor on the model. */
   onDidChangeContent(fn) { return this.model.onDidChangeContent(fn); }
 
-  /** Detaches the editor from its model and removes its DOM. */
+  /**
+   * Detaches the editor from its model and removes its DOM. Cancels everything the editor
+   * started: the frame, its timers, the resize observer, the listeners on the canvas, the
+   * textarea and `window`, and the requests of the hover, completion and code lens that are
+   * still waiting (their answers are dropped). A model made for the editor (`value`) is
+   * disposed with it. Calling it again does nothing; every other method of a disposed editor
+   * does nothing too, and the ones that return a promise resolve to `undefined`.
+   */
   dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.abort.abort();
+    this.resizeObserver.disconnect();
+    if (this.frame) cancelAnimationFrame(this.frame);
+    this.frame = 0;
+    clearInterval(this.blink);
+    clearInterval(this.dragTimer);
+    clearTimeout(this.findTimer);
+    clearTimeout(this.foldTimer);
+    clearTimeout(this.mirrorTimer);
+    for (const id of this.timeouts) clearTimeout(id);
+    this.timeouts.clear();
+    this.suggest.dispose();
+    this.features.dispose();
+    this.findWidget = null;
     this.model.editors.delete(this);
     editors.delete(this);
     editorsById.delete(this.id);
-    clearInterval(this.blink);
     this.canvas.remove();
     this.textLayer?.dispose();
+    this.textLayer = null;
     this.input.remove();
     this.overlay.remove();
     this.core.free();
+    if (this.ownsModel && this.model.editors.size === 0) this.model.dispose();
   }
 
   /**
@@ -1178,6 +1237,7 @@ export class RustacoEditor {
   }
 
   #dropTextLayer() {
+    if (this.disposed) return;
     this.core.setTextLayer('canvas');
     this.textLayer?.dispose();
     this.textLayer = null;
@@ -1214,8 +1274,12 @@ export class RustacoEditor {
 
   #wire() {
     const { canvas, input, core } = this;
+    // Every listener goes through `on`: `dispose` aborts the signal, which removes them all,
+    // the ones on `window` included.
+    const { signal } = this.abort;
+    const on = (target, type, fn, options) => target.addEventListener(type, fn, { ...options, signal });
 
-    canvas.addEventListener('mousedown', (e) => {
+    on(canvas, 'mousedown', (e) => {
       this.#coverInput(null);
       this.suggest.close();
       const [x, y] = this.#point(e);
@@ -1246,44 +1310,45 @@ export class RustacoEditor {
       core.mouse_down(x, y, e.detail, e.shiftKey, e.altKey);
       this.#changed();
       let last = [x, y];
-      let timer = 0;
+      this.dragTimer = 0;
       const step = () => {
         // Past the top or bottom edge the view scrolls (Rust); back inside, the timer stops.
-        if (!core.dragAutoscroll(...last)) { clearInterval(timer); timer = 0; return; }
+        if (!core.dragAutoscroll(...last)) { clearInterval(this.dragTimer); this.dragTimer = 0; return; }
         this.#changed();
       };
       const move = (ev) => {
         last = this.#point(ev);
         if (core.mouse_move(...last)) this.#changed();
         const h = canvas.clientHeight;
-        if ((last[1] < 0 || last[1] > h) && !timer) timer = setInterval(step, 16);
+        if ((last[1] < 0 || last[1] > h) && !this.dragTimer) this.dragTimer = setInterval(step, 16);
       };
       const up = (ev) => {
-        clearInterval(timer);
+        clearInterval(this.dragTimer);
+        this.dragTimer = 0;
         core.mouseUpWith(platform() === 'mac' ? ev.altKey : ev.ctrlKey);
         this.#changed();
         window.removeEventListener('mousemove', move);
         window.removeEventListener('mouseup', up);
       };
-      window.addEventListener('mousemove', move);
-      window.addEventListener('mouseup', up);
+      on(window, 'mousemove', move);
+      on(window, 'mouseup', up);
     });
-    input.addEventListener('contextmenu', () => setTimeout(() => this.#coverInput(null), 0));
-    input.addEventListener('paste', () => setTimeout(() => this.#coverInput(null), 0));
-    input.addEventListener('blur', () => { this.#coverInput(null); this.suggest.close(); });
+    on(input, 'contextmenu', () => this.#later(() => this.#coverInput(null), 0));
+    on(input, 'paste', () => this.#later(() => this.#coverInput(null), 0));
+    on(input, 'blur', () => { this.#coverInput(null); this.suggest.close(); });
 
-    canvas.addEventListener('mousemove', (e) => {
+    on(canvas, 'mousemove', (e) => {
       if (e.buttons === 0) this.features.mouseMove(...this.#point(e));
     });
-    canvas.addEventListener('mouseleave', () => this.features.mouseLeave());
+    on(canvas, 'mouseleave', () => this.features.mouseLeave());
 
-    canvas.addEventListener('wheel', (e) => {
+    on(canvas, 'wheel', (e) => {
       e.preventDefault();
       core.wheelEvent(e.deltaX, e.deltaY, e.deltaMode, e.shiftKey);
       this.schedule();
     }, { passive: false });
 
-    input.addEventListener('keydown', (e) => {
+    on(input, 'keydown', (e) => {
       if (e.isComposing || e.keyCode === 229) return;
       if (this.suggest.handleKey(e)) { e.preventDefault(); return; }
       if (e.key === 'Escape' && this.features.escape()) { e.preventDefault(); return; }
@@ -1295,7 +1360,7 @@ export class RustacoEditor {
     });
     // Text arrives through beforeinput, which can be cancelled, so the textarea keeps the
     // mirrored line and the model stays the only copy of the text.
-    input.addEventListener('beforeinput', (e) => {
+    on(input, 'beforeinput', (e) => {
       if (this.composing || e.isComposing) return;
       if (this.options.readOnly) { e.preventDefault(); return; }
       const commands = {
@@ -1329,7 +1394,7 @@ export class RustacoEditor {
       }
     });
     // Where beforeinput could not be cancelled, the textarea changed: apply the difference.
-    input.addEventListener('input', () => {
+    on(input, 'input', () => {
       if (this.composing) return;
       if (this.options.readOnly) { this.#mirror(); return; }
       const before = this.mirrored ?? '';
@@ -1352,14 +1417,14 @@ export class RustacoEditor {
     });
     // IME: each step replaces the previous step's text in the model, underlined, so the
     // composition shows inline where it will land.
-    input.addEventListener('compositionstart', () => { this.composing = true; this.composed = 0; });
-    input.addEventListener('compositionupdate', (e) => {
+    on(input, 'compositionstart', () => { this.composing = true; this.composed = 0; });
+    on(input, 'compositionupdate', (e) => {
       if (this.options.readOnly) return;
       core.compose(this.composed, e.data ?? '');
       this.composed = [...(e.data ?? '')].length;
       this.#changed();
     });
-    input.addEventListener('compositionend', (e) => {
+    on(input, 'compositionend', (e) => {
       if (!this.options.readOnly) core.compose(this.composed, e.data ?? '');
       core.endComposition();
       this.composing = false;
@@ -1367,11 +1432,11 @@ export class RustacoEditor {
       this.#changed();
     });
 
-    input.addEventListener('copy', (e) => {
+    on(input, 'copy', (e) => {
       e.preventDefault();
       this.#writeClipboard(e.clipboardData, core.copy());
     });
-    input.addEventListener('cut', (e) => {
+    on(input, 'cut', (e) => {
       e.preventDefault();
       if (this.options.readOnly) return;
       const meta = core.clipboardMeta();
@@ -1379,7 +1444,7 @@ export class RustacoEditor {
       this.#writeClipboard(e.clipboardData, core.cut(), meta, html);
       this.#changed();
     });
-    input.addEventListener('paste', (e) => {
+    on(input, 'paste', (e) => {
       e.preventDefault();
       if (this.options.readOnly) return;
       const text = e.clipboardData.getData('text/plain');
@@ -1393,8 +1458,8 @@ export class RustacoEditor {
       this.#changed();
     });
 
-    input.addEventListener('focus', () => { this.focused = true; this.#restartBlink(); });
-    input.addEventListener('blur', () => { this.focused = false; clearInterval(this.blink); this.schedule(); });
+    on(input, 'focus', () => { this.focused = true; this.#restartBlink(); });
+    on(input, 'blur', () => { this.focused = false; clearInterval(this.blink); this.schedule(); });
   }
 
   /** Commands that need the language module or the DOM. */
@@ -1420,6 +1485,7 @@ export class RustacoEditor {
     if (command === 'editor.action.smartSelect.expand' && selectors.length) {
       const head = this.core.selections()[1];
       Promise.resolve(selectors[0].provideSelectionRanges(this.model, head)).then((ranges) => {
+        if (this.disposed) return;
         this.core.expandSelection(Uint32Array.from((ranges ?? []).flatMap((r) => [r.start, r.end])));
         this.#changed();
       });
@@ -1428,6 +1494,7 @@ export class RustacoEditor {
     if (command === 'editor.action.smartSelect.expand' && this.model.syntax) {
       const [start, end] = this.core.primaryRange();
       this.model.syntax.enclosing(start, end).then((ranges) => {
+        if (this.disposed) return;
         this.core.expandSelection(Uint32Array.from(ranges));
         this.#changed();
       });
@@ -1508,6 +1575,7 @@ export class RustacoEditor {
     for (const p of providersFor('documentSymbol', this.model.getLanguage())) {
       try {
         const r = await p.provideDocumentSymbols(this.model);
+        if (this.disposed) return [];
         if (r?.length) return r;
       } catch {
         // Try the next provider.
@@ -1535,7 +1603,13 @@ export class RustacoEditor {
    */
   #mirrorSoon() {
     clearTimeout(this.mirrorTimer);
-    this.mirrorTimer = setTimeout(() => this.#mirror(), 60);
+    this.mirrorTimer = setTimeout(() => { if (!this.disposed) this.#mirror(); }, 60);
+  }
+
+  /** `setTimeout` that `dispose` cancels. */
+  #later(fn, ms) {
+    const id = setTimeout(() => { this.timeouts.delete(id); if (!this.disposed) fn(); }, ms);
+    this.timeouts.add(id);
   }
 
   #mirror() {
@@ -1592,10 +1666,10 @@ export class RustacoEditor {
   }
 
   schedule() {
-    if (this.frame) return;
+    if (this.disposed || this.frame) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
-      this.#drawFrame();
+      if (!this.disposed) this.#drawFrame();
     });
   }
 
@@ -1803,3 +1877,26 @@ class FindWidget {
         : index ? `${index} of ${total}` : `? of ${total}`;
   }
 }
+
+/**
+ * After `dispose` the public methods of a class do nothing instead of reaching freed WASM
+ * memory ("null pointer passed to rust"): they return `undefined`, or a promise of it for the
+ * ones that return promises. `keep` lists the methods that still work; subscriptions
+ * (`onDid...`) stay too, so a consumer's cleanup code may unsubscribe.
+ */
+function inertWhenDisposed(cls, keep, promising = []) {
+  for (const name of Object.getOwnPropertyNames(cls.prototype)) {
+    const descriptor = Object.getOwnPropertyDescriptor(cls.prototype, name);
+    if (name === 'constructor' || keep.includes(name) || name.startsWith('onDid') || typeof descriptor.value !== 'function') continue;
+    const fn = descriptor.value;
+    const async = fn.constructor.name === 'AsyncFunction' || promising.includes(name);
+    cls.prototype[name] = {
+      [name](...args) {
+        if (this.disposed) return async ? Promise.resolve() : undefined;
+        return fn.apply(this, args);
+      },
+    }[name];
+  }
+}
+inertWhenDisposed(RustacoModel, ['dispose'], ['setMarkers']);
+inertWhenDisposed(RustacoEditor, ['dispose', 'getModel', 'fontCss'], ['triggerSuggest']);

@@ -34,7 +34,18 @@ export class SuggestController {
     this.filtered = [];
     this.selected = 0;
     this.request = 0;
+    this.disposed = false;
     this.#build();
+  }
+
+  /** Drops the request in flight and the list; the editor calls it from its own `dispose`. */
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.request++;
+    this.source?.cancel();
+    this.open = false;
+    this.root.remove();
   }
 
   #build() {
@@ -62,6 +73,7 @@ export class SuggestController {
 
   /** Asks the providers and opens the list. `explicit` is Ctrl+Space. */
   async trigger({ explicit = false, character = null } = {}) {
+    if (this.disposed) return;
     const e = this.editor;
     const model = e.getModel();
     const [ws] = e.core.wordAtCaret();
@@ -80,7 +92,7 @@ export class SuggestController {
         return [];
       }
     }));
-    if (asked !== this.request || source.token.isCancellationRequested) return;
+    if (this.disposed || asked !== this.request || source.token.isCancellationRequested) return;
     const items = results.flat().map((item) => normalize(item, ws, head));
     if (items.length) {
       this.#setItems(items);
