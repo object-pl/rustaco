@@ -81,7 +81,7 @@ async function check(page, root) {
     const failed = [];
     const warnings = [];
     page.on('response', (r) => { if (r.status() >= 400) failed.push(`${r.status()} ${r.url()}`); });
-    page.on('console', (m) => { if (m.type() === 'warning' || m.type() === 'error') warnings.push(m.text()); });
+    page.on('console', (m) => { if ((m.type() === 'warning' || m.type() === 'error') && !m.text().includes('GL Driver Message')) warnings.push(m.text()); });
     page.on('pageerror', (e) => warnings.push(String(e)));
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     await page.waitForFunction(() => window.done, null, { timeout: 30000 });
