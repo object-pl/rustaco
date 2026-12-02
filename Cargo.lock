@@ -1612,7 +1612,7 @@ dependencies = [
 
 [[package]]
 name = "rustaco-lsp"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "rustaco-core",
  "serde_json",
@@ -1653,7 +1653,7 @@ dependencies = [
 
 [[package]]
 name = "rustaco-syntax-wasm"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "js-sys",
  "rustaco-core",
@@ -1665,7 +1665,7 @@ dependencies = [
 
 [[package]]
 name = "rustaco-view"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "criterion",
  "rustaco-core",
@@ -1674,7 +1674,7 @@ dependencies = [
 
 [[package]]
 name = "rustaco-web"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "js-sys",
  "rustaco-core",
