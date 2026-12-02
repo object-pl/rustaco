@@ -16,7 +16,8 @@ import { fileURLToPath } from 'node:url';
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
 const e2e = join(repo, 'tests/e2e');
-const work = join(e2e, '.bundler-apps');
+// One directory per worker process: a worker that skips these tests still runs afterAll.
+const work = join(e2e, '.bundler-apps', String(process.pid));
 const version = JSON.parse(readFileSync(join(repo, 'web/package.json'), 'utf8')).version;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.css': 'text/css', '.ico': 'image/x-icon' };
 
