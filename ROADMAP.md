@@ -8,7 +8,7 @@ Release 1.1.0 (prepared 2026-12-02, for the Phenome Volumetric editor, which rep
 - Languages: WGSL (`wgsl`) and the Phenome Language (`phl`, `phsim`, `phd`, `phproj`) through tree-sitter, each with a golden file and a browser pack. Both parsers are vendored as C sources in `crates/rustaco-syntax/grammars/` (see `THIRD_PARTY.md`). All 22 languages highlight.
 - `readOnly` option (`setOptions`, `createEditor`): the user's edits do nothing in that editor; selection, copy, find, navigation and hover work. Native side: `Cursors::set_read_only`, `Document::set_read_only`, `DesktopEditor::set_read_only`.
 - Markers: `setModelMarkers(model, owner, markers)`, `getModelMarkers`, `MarkerSeverity`, drawn like LSP diagnostics, shown in the hover next to a hover provider's text, F8 and Shift+F8 through them. The LSP client's diagnostics are now markers of the owner `lsp:<languageId>`.
-- Versions: `rustaco-core` 1.1.0 (read-only editors, F8 bindings), `rustaco-syntax` 1.1.0 (two languages, features `wgsl` and `phl`), `rustaco-desktop` 0.5.0, npm `rustaco` 1.1.0. `rustaco-view` and `rustaco-lsp` did not change and stay at 1.0.0.
+- Versions: `rustaco-core`, `rustaco-view`, `rustaco-syntax` and `rustaco-lsp` 1.1.0, `rustaco-desktop` 0.5.0, npm `rustaco` 1.1.0. API changes are in `rustaco-core` (read-only editors, F8 bindings) and `rustaco-syntax` (features `wgsl` and `phl`); `rustaco-view` and `rustaco-lsp` only follow the version of `rustaco-core`.
 - Not done: a `//` comment in PHL (the grammar knows `#` only); LSP diagnostics keep their server-side severities 1 to 4 and map to marker severities.
 
 Phase 12 notes:
