@@ -25,8 +25,8 @@ for pack in $BUILT; do
   wasm-bindgen --target web --no-typescript --out-dir "web/pkg/syntax-$pack" "$OUT/rustaco_syntax_wasm.wasm"
   # Every pack gets the same glue file; a bundler that emits it as an asset would merge them
   # into one and the worker would run one module instance for all packs. A line naming the
-  # pack keeps the files distinct.
-  echo "// language pack: $pack" >> "web/pkg/syntax-$pack/rustaco_syntax_wasm.js"
+  # pack keeps the files distinct (an export, because a minifier drops comments).
+  echo "export const languagePack = '$pack';" >> "web/pkg/syntax-$pack/rustaco_syntax_wasm.js"
 done
 # The pack list for bundlers: literal imports of exactly the packs built above.
 ./scripts/gen-packs.sh $BUILT
