@@ -986,6 +986,9 @@ export class RustacoEditor {
   addContentWidget(widget) {
     widget.domNode.style.position = 'absolute';
     widget.domNode.style.pointerEvents = 'auto';
+    // Hidden until the first layout puts it at its final place: a node laid out at (0,0) first
+    // would get mouseenter and mouseleave from a pointer resting there.
+    widget.domNode.style.visibility = 'hidden';
     this.overlay.append(widget.domNode);
     this.contentWidgets.add(widget);
     this.schedule();
@@ -1036,6 +1039,7 @@ export class RustacoEditor {
       w.domNode.style.display = '';
       w.domNode.style.left = `${p[0]}px`;
       w.domNode.style.top = above ? `${p[1] - w.domNode.offsetHeight}px` : `${p[1] + p[2]}px`;
+      w.domNode.style.visibility = '';
     }
   }
 
