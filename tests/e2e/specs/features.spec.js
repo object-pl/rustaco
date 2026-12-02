@@ -206,6 +206,11 @@ test('provider text never becomes HTML; oversized pastes are refused', async ({ 
 test('a newer request cancels the token of the one before; its late answer is dropped', async ({ page }) => {
   await page.goto('/');
   await page.waitForFunction(() => window.editor?.ready);
+  // Chromium's pointer starts at (0,0), where the hover card is first laid out; when the card
+  // moves above the word the pointer "leaves" it and the card closes 200 ms later. Park the
+  // pointer far from the word so only the requests decide what stays on screen.
+  const viewport = page.viewportSize();
+  await page.mouse.move(viewport.width - 20, viewport.height - 20);
   const result = await page.evaluate(async () => {
     const { languages } = await import('/rustaco.js');
     const tokens = [];
