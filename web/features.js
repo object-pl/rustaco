@@ -79,11 +79,36 @@ export class Features {
     this.colors = colors;
     this.hoverTimer = 0;
     this.caretTimer = 0;
+    this.disposed = false;
+    this.timeouts = new Set();
     this.request = 0;
     this.sources = new Map();
   }
 
   get model() { return this.editor.getModel(); }
+
+  /**
+   * Stops everything pending: timers, requests in flight (their answers are dropped) and the
+   * widgets. The editor calls it from its own `dispose`.
+   */
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    clearTimeout(this.hoverTimer);
+    clearTimeout(this.hideTimer);
+    clearTimeout(this.caretTimer);
+    for (const id of this.timeouts) clearTimeout(id);
+    this.timeouts.clear();
+    this.cancelAll();
+    this.hover = null;
+    this.signature = null;
+    this.lightbulb = null;
+    this.peek = null;
+    this.quickPickRoot = null;
+    this.lensZones = [];
+    this.highlights?.clear();
+    this.highlights = null;
+  }
 
   /** A fresh cancellation token for a request of `kind`, cancelling the previous one. */
   token(kind) {
@@ -138,11 +163,12 @@ export class Features {
 
   /** Pointer moved over the canvas without a button held. */
   mouseMove(x, y) {
+    if (this.disposed) return;
     clearTimeout(this.hoverTimer);
     const offset = this.editor.core.textOffsetAt(x, y);
     if (offset < 0) { this.#scheduleHideHover(); return; }
     if (this.hover && offset >= this.hover.range.start && offset < this.hover.range.end) return;
-    this.hoverTimer = setTimeout(() => this.showHover(offset), HOVER_DELAY_MS);
+    this.hoverTimer = setTimeout(() => { if (!this.disposed) this.showHover(offset); }, HOVER_DELAY_MS);
   }
 
   mouseLeave() {
@@ -159,7 +185,7 @@ export class Features {
   async showHover(offset) {
     const asked = ++this.request;
     const result = await ask('hover', this.model, this.token('hover'), 'provideHover', offset);
-    if (asked !== this.request) return;
+    if (this.disposed || asked !== this.request) return;
     this.hideHover();
     // Markers (diagnostics from the host or the LSP client) come first, then the provider's text.
     const markers = this.model.markersAt(offset);
@@ -201,7 +227,7 @@ export class Features {
     const offset = this.editor.core.selections()[1];
     const asked = ++this.request;
     const help = await ask('signatureHelp', this.model, this.token('signatureHelp'), 'provideSignatureHelp', offset, { explicit });
-    if (asked !== this.request) return;
+    if (this.disposed || asked !== this.request) return;
     this.closeSignature();
     const signature = help?.signatures?.[help.activeSignature ?? 0];
     if (!signature) return;
@@ -243,6 +269,7 @@ export class Features {
 
   async goToDefinition(offset) {
     const result = await ask('definition', this.model, this.token('definition'), 'provideDefinition', offset);
+    if (this.disposed) return false;
     const first = Array.isArray(result) ? result[0] : result;
     if (first && 'uri' in first && first.model !== this.model) {
       // Another document: the host opens it.
@@ -261,6 +288,7 @@ export class Features {
     const e = this.editor;
     const offset = e.core.selections()[1];
     const result = await ask('references', this.model, this.token('references'), 'provideReferences', offset, { includeDeclaration: true });
+    if (this.disposed) return;
     this.closePeek();
     if (!result) return;
     const ranges = result.map(rangeOf).filter(Boolean).sort((a, b) => a.start - b.start);
@@ -329,7 +357,7 @@ export class Features {
     for (const p of providersFor('rename', this.model.getLanguage())) {
       if (p.resolveRenameLocation) {
         const r = await p.resolveRenameLocation(this.model, offset, token);
-        if (token.isCancellationRequested) return;
+        if (this.disposed || token.isCancellationRequested) return;
         if (r?.rejectReason) { this.#flash(r.rejectReason, offset); return; }
         if (r) { target = { range: rangeOf(r), text: r.text }; break; }
       }
@@ -358,6 +386,7 @@ export class Features {
       e.focus();
       if (!apply || input.value === target.text || !input.value) return;
       const edits = await ask('rename', this.model, this.token('rename'), 'provideRenameEdits', offset, input.value);
+      if (this.disposed) return;
       this.applyEdits(edits?.edits ?? edits);
     };
     input.addEventListener('keydown', (ev) => {
@@ -387,6 +416,7 @@ export class Features {
     if (this.editor.options.readOnly) return;
     const o = this.editor.getModel();
     const edits = await ask('formatting', o, this.token('formatting'), 'provideDocumentFormattingEdits', { tabSize: 4, insertSpaces: true });
+    if (this.disposed) return;
     this.applyEdits(edits);
   }
 
@@ -396,15 +426,18 @@ export class Features {
     box.textContent = message;
     const widget = { domNode: box, position: offset, preference: 'below' };
     this.editor.addContentWidget(widget);
-    setTimeout(() => this.editor.removeContentWidget(widget), 2000);
+    const id = setTimeout(() => { this.timeouts.delete(id); this.editor.removeContentWidget(widget); }, 2000);
+    this.timeouts.add(id);
   }
 
   // ---- caret: code actions, highlights ----
 
   /** The caret or selection moved, or the text changed: refresh what depends on it. */
   caretMoved() {
+    if (this.disposed) return;
     clearTimeout(this.caretTimer);
     this.caretTimer = setTimeout(() => {
+      if (this.disposed) return;
       this.#updateLightbulb();
       this.#updateHighlights();
     }, CARET_DELAY_MS);
@@ -419,6 +452,7 @@ export class Features {
     const e = this.editor;
     if (!this.has('codeAction')) { this.#removeLightbulb(); return; }
     const actions = await this.#codeActions();
+    if (this.disposed) return;
     this.#removeLightbulb();
     if (!actions.length) return;
     const bulb = document.createElement('div');
@@ -445,6 +479,7 @@ export class Features {
 
   async quickFix() {
     const actions = await this.#codeActions();
+    if (this.disposed) return;
     const e = this.editor;
     if (!actions.length) { this.#flash('No code actions available', e.core.selections()[1]); return; }
     this.quickPick(actions.map((a) => ({ label: a.title, action: a })), (item) => {
@@ -460,8 +495,10 @@ export class Features {
     e.setOccurrencesFromProvider(has);
     if (!has) { this.highlights?.clear(); return; }
     const result = await ask('documentHighlight', this.model, this.token('documentHighlight'), 'provideDocumentHighlights', e.core.selections()[1]);
+    if (this.disposed) return;
     this.highlights ??= this.model.createDecorationsCollection();
     const type = await e.highlightDecorationType();
+    if (this.disposed) return;
     this.highlights.set((result ?? []).map(rangeOf).filter(Boolean).map((r) => ({ start: r.start, end: r.end, type })));
   }
 
@@ -469,6 +506,7 @@ export class Features {
 
   async quickOutline() {
     const symbols = await this.editor.getDocumentSymbols();
+    if (this.disposed || !symbols) return;
     const flat = [];
     const walk = (list, depth) => {
       for (const s of list) {
@@ -556,6 +594,7 @@ export class Features {
 
   /** Asks the semantic token providers again and draws their styles over the syntax ones. */
   async refreshSemanticTokens() {
+    if (this.disposed) return;
     const providers = providersFor('semanticTokens', this.model.getLanguage());
     if (!providers.length) {
       if (this.hadSemantic) this.editor.core.setSemanticTokens(new Uint32Array());
@@ -564,7 +603,7 @@ export class Features {
     }
     const version = this.model.core.version();
     const list = await askAll('semanticTokens', this.model, this.token('semanticTokens'), 'provideSemanticTokens');
-    if (!list || version !== this.model.core.version()) return;
+    if (this.disposed || !list || version !== this.model.core.version()) return;
     // Rust maps the style names and sorts, in one call.
     this.editor.core.setSemanticTokensNamed(Uint32Array.from(list.flatMap((t) => [t.start, t.end])), list.map((t) => t.style ?? '').join('\n'));
     this.hadSemantic = true;
@@ -573,12 +612,13 @@ export class Features {
 
   /** Asks the inlay hint providers again. */
   async refreshInlayHints() {
+    if (this.disposed) return;
     const providers = providersFor('inlayHints', this.model.getLanguage());
     if (!providers.length && !this.hadHints) return;
     const version = this.model.core.version();
     const range = { start: 0, end: this.model.core.charCount() };
     const hints = await askAll('inlayHints', this.model, this.token('inlayHints'), 'provideInlayHints', range);
-    if (!hints || version !== this.model.core.version()) return;
+    if (this.disposed || !hints || version !== this.model.core.version()) return;
     this.editor.core.setInlayHints(Uint32Array.from(hints.map((h) => h.offset)), hints.map((h) => h.label?.label ?? h.label));
     this.hadHints = hints.length > 0;
     this.editor.schedule();
@@ -588,9 +628,10 @@ export class Features {
 
   /** Asks the code lens providers again and shows their titles above the lines. */
   async refreshCodeLens() {
+    if (this.disposed) return;
     const e = this.editor;
     const lenses = await askAll('codeLens', this.model, this.token('codeLens'), 'provideCodeLenses');
-    if (!lenses) return;
+    if (this.disposed || !lenses) return;
     for (const id of this.lensZones ?? []) e.removeViewZone(id);
     this.lensZones = [];
     const byLine = new Map();

@@ -30,6 +30,10 @@ Several editors can show one model (a split view): create the model with `create
 
 `setOptions({ readOnly: true })`, or `readOnly: true` in the options of `createEditor`, stops the user's edits in that editor: typing, deleting, Enter, Tab, paste, cut, undo, redo, the edit commands (comment, indent, move or delete lines, case change, snippets), accepting a completion, rename and format. Selection, copy, find, navigation, folding and providers such as hover work as before. The textarea gets `aria-readonly="true"`. It is a property of the editor, not of the model: a second editor on the same model keeps editing. `setValue` and the LSP client's workspace edits still change the text, since they are the host's changes.
 
+## Removing an editor
+
+`editor.dispose()` removes the editor's DOM and cancels what it started: its animation frame, timers, resize observer, the listeners on its canvas, textarea and `window`, and the hover, completion and code lens requests still waiting. A language module that finishes loading afterwards is ignored. The editor frees the model it made from `value`; a model from `createModel` is freed with `model.dispose()`, after the editors that show it. Both calls can be repeated; every other method of a disposed editor or model does nothing. A new editor can be created in the same container right after.
+
 ## Markers
 
 `setModelMarkers(model, owner, markers)` is Monaco's `editor.setModelMarkers` with char offsets:

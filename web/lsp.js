@@ -98,7 +98,7 @@ export class LspClient {
   /** Asks the server about an attached model: `kind` is the editor feature (see LspSession.request). */
   #ask(kind, model, token, a = 0, b = 0, text = undefined) {
     const doc = this.docs.get(model);
-    if (!doc) return Promise.resolve(null);
+    if (!doc || model.disposed) return Promise.resolve(null);
     return this.#wait(this.session.request(kind, doc.handle, model.core, a, b, text), model, token);
   }
 
@@ -159,6 +159,10 @@ export class LspClient {
       if (r.error) {
         this.session.resultRaw(r.id);
         p?.reject(new Error(r.error));
+      } else if (p?.model?.disposed) {
+        // The model was freed while the server worked: nothing to decode against.
+        this.session.resultRaw(r.id);
+        p.resolve(null);
       } else if (p) {
         p.resolve(JSON.parse(p.model ? this.session.result(r.id, p.model.core) : this.session.resultRaw(r.id)));
       }
@@ -203,7 +207,7 @@ export class LspClient {
   /** Sends the model's edits since the last sync. */
   sync(model) {
     const doc = this.docs.get(model);
-    if (!doc) return null;
+    if (!doc || model.disposed) return null;
     this.session.sync(doc.handle, model.core);
     this.#flush();
     return doc;
@@ -212,7 +216,7 @@ export class LspClient {
   async #diagnostics(uri) {
     const model = this.byUri.get(uri);
     const doc = model && this.docs.get(model);
-    if (!doc) return;
+    if (!doc || model.disposed) return;
     // Ranges come one char wide at least and severities within 1 to 4 (LspSession).
     doc.diagnostics = JSON.parse(this.session.diagnostics(uri, model.core))
       .map((d) => ({ message: d.message, severity: d.severity, offsets: { start: d.start, end: d.end } }));

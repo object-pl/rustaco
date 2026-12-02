@@ -50,6 +50,8 @@ export async function createDiffEditor(container, { original = '', modified = ''
   const left = typeof original === 'string' ? await createModel(original, language) : original;
   const right = typeof modified === 'string' ? await createModel(modified, language) : modified;
   const editor = new RustacoDiffEditor(container, left, right, { inline, ignoreWhitespace, options });
+  // Models made from texts are the diff editor's and go with it.
+  editor.ownedModels = [left, right].filter((m, i) => m !== (i ? modified : original));
   await editor.computeDiff();
   return editor;
 }
@@ -94,8 +96,9 @@ export class RustacoDiffEditor {
       e.addCommand('diffEditor.nextChange', () => this.goToChange(true), 'alt+f5'),
       e.addCommand('diffEditor.previousChange', () => this.goToChange(false), 'shift+alt+f5'),
     ]);
-    let timer = 0;
-    const later = () => { clearTimeout(timer); timer = setTimeout(() => this.computeDiff(), RECOMPUTE_MS); };
+    this.disposed = false;
+    this.timer = 0;
+    const later = () => { clearTimeout(this.timer); this.timer = setTimeout(() => this.computeDiff(), RECOMPUTE_MS); };
     this.offs = [original.onDidChangeContent(later), modified.onDidChangeContent(later)];
   }
 
@@ -110,6 +113,7 @@ export class RustacoDiffEditor {
 
   /** Diffs the models (in the worker where there is one) and redraws the marks. */
   async computeDiff() {
+    if (this.disposed) return this.changes;
     const a = this.originalModel;
     const b = this.modifiedModel;
     const versions = [a.core.version(), b.core.version()];
@@ -118,6 +122,7 @@ export class RustacoDiffEditor {
     let flat;
     if (la && lb) {
       const r = await la.diff(lb, { ignoreWhitespace: this.ignoreWhitespace, budget: 1000 });
+      if (this.disposed) return this.changes;
       // An edit landed while the worker diffed: the next run catches up.
       if (r.version !== a.core.version() || r.otherVersion !== b.core.version()) return this.changes;
       flat = r.flat;
@@ -130,12 +135,14 @@ export class RustacoDiffEditor {
     this.flat = flat ? Uint32Array.from(flat) : new Uint32Array([0, 0]);
     this.complete = complete;
     await this.#render();
+    if (this.disposed) return changes;
     for (const fn of this.diffListeners) fn(changes);
     return changes;
   }
 
   async #render() {
     const t = await diffTypes();
+    if (this.disposed) return;
     const kinds = [t.removedLine, t.insertedLine, t.removedText, t.insertedText];
     const marks = this.originalModel.core.diffMarks(this.flat, this.modifiedModel.core, this.inline);
     const removed = [];
@@ -154,6 +161,7 @@ export class RustacoDiffEditor {
         const n = c.original.end - c.original.start;
         if (!n) continue;
         const node = await this.#deletedLines(c.original);
+        if (this.disposed) return;
         this.zones.push([this.modifiedEditor, this.modifiedEditor.addViewZone({ afterLine: c.modified.start - 1, height: n * lh, domNode: node })]);
       }
     } else {
@@ -172,6 +180,7 @@ export class RustacoDiffEditor {
     const model = this.originalModel;
     const colors = styleColors();
     const quads = await model.highlightLines?.(lines.start, lines.end) ?? [];
+    if (this.disposed) return document.createElement('div');
     const node = document.createElement('div');
     node.setAttribute('role', 'region');
     node.setAttribute('aria-label', 'Deleted lines');
@@ -239,9 +248,14 @@ export class RustacoDiffEditor {
     apply(this.modifiedEditor, true, this.modifiedModel);
   }
 
+  /** Stops the pending recompute and disposes both editors and the models made from texts. */
   dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    clearTimeout(this.timer);
     for (const off of this.offs) off();
     for (const e of this.editors) e.dispose();
+    for (const m of this.ownedModels ?? []) m.dispose();
     this.originalPane?.remove();
     this.modifiedPane?.remove();
   }
