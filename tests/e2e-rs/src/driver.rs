@@ -169,12 +169,25 @@ impl Driver {
                 if let Some(error) = r.get("errorText") {
                     return Err(format!("navigation to {url} failed: {error}"));
                 }
-                let guard = shared.loads.lock().unwrap();
-                let (_guard, timeout) = shared
-                    .loaded
-                    .wait_timeout_while(guard, Duration::from_secs(60), |loads| *loads <= before)
-                    .unwrap();
-                if timeout.timed_out() { Err(format!("{url} did not finish loading")) } else { Ok(()) }
+                // The load event normally arrives as an event; the page's own state is checked
+                // as well, in case the event was delivered before this call looked for it.
+                let start = std::time::Instant::now();
+                loop {
+                    {
+                        let guard = shared.loads.lock().unwrap();
+                        let (guard, _) = shared.loaded.wait_timeout_while(guard, Duration::from_millis(250), |loads| *loads <= before).unwrap();
+                        if *guard > before {
+                            return Ok(());
+                        }
+                    }
+                    let state = self.evaluate("(async () => document.readyState + ' ' + location.href)()")?;
+                    if state.starts_with("complete ") && state.ends_with(url) {
+                        return Ok(());
+                    }
+                    if start.elapsed() > Duration::from_secs(60) {
+                        return Err(format!("{url} did not finish loading ({state})"));
+                    }
+                }
             }
             Driver::Bidi { conn, context } => {
                 conn.call("browsingContext.navigate", json!({ "context": context, "url": url, "wait": "complete" }), None).map(|_| ())
