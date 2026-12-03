@@ -609,7 +609,8 @@ e2e!(set_options_changes_the_font_cells_are_measured_again_and_clicks_land_on_th
     let gutter = page
         .eval("() => { window.editor.setSelections([{ anchor: 0, head: 0 }]); window.editor.core.render(false); return window.editor.core.caret_x(); }")
         .f();
-    eprintln!("DEBUG after={after} gutter={gutter} b={b:?}");
-    page.mouse_click(b.x + gutter + after * 5.5, b.y + 36.0 * 1.5);
+    // 5.4 cells, not 5.5: the exact middle of a cell is a tie that rounds differently with the
+    // browsers' integer pointer coordinates (Chromium truncates, Firefox rounds).
+    page.mouse_click(b.x + gutter + after * 5.4, b.y + 36.0 * 1.5);
     assert_eq!(selections(page), json!([sel(16, 16)]));
 });

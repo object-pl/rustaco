@@ -7,7 +7,7 @@
 //!
 //! A test is written once with `e2e!` and runs in both browsers:
 //!
-//! ```ignore
+//! ```text
 //! e2e!(typing_inserts_text, |page| {
 //!     page.goto("/");
 //!     page.wait_for_function("() => window.editor");
