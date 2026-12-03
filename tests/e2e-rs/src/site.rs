@@ -3,13 +3,18 @@
 //! Every test starts its own server on a free port. That also replaces Playwright's
 //! `page.route`: a test tells the server to answer requests for some path with a 404 or to
 //! hold them back, which behaves the same in both browsers and needs no request interception.
+//!
+//! One thread per connection, HTTP/1.1 keep-alive. Browsers open idle speculative
+//! connections; a server that serves connections from a small thread pool (tiny_http) let
+//! those starve real requests, and pages never finished loading.
 
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
-
-use tiny_http::{Header, Response, Server, StatusCode};
 
 #[derive(Clone)]
 enum Rule {
@@ -25,15 +30,15 @@ struct State {
 }
 
 pub struct Site {
-    server: Arc<Server>,
-    state: Arc<Mutex<State>>,
     port: u16,
+    state: Arc<Mutex<State>>,
+    stop: Arc<AtomicBool>,
 }
 
 fn content_type(path: &Path) -> &'static str {
     match path.extension().and_then(|e| e.to_str()) {
-        Some("html") => "text/html",
-        Some("js" | "mjs") => "text/javascript",
+        Some("html") => "text/html; charset=utf-8",
+        Some("js" | "mjs") => "text/javascript; charset=utf-8",
         Some("wasm") => "application/wasm",
         Some("css") => "text/css",
         Some("json") => "application/json",
@@ -67,21 +72,29 @@ impl Site {
     pub fn serve(root: impl Into<PathBuf>) -> Site {
         let root: PathBuf = root.into();
         let root = root.canonicalize().unwrap_or_else(|e| panic!("site root {}: {e}", root.display()));
-        let server = Arc::new(Server::http("127.0.0.1:0").expect("static server"));
-        let port = server.server_addr().to_ip().expect("ip address").port();
+        let listener = TcpListener::bind("127.0.0.1:0").expect("static server");
+        let port = listener.local_addr().unwrap().port();
         let state: Arc<Mutex<State>> = Arc::default();
+        let stop = Arc::new(AtomicBool::new(false));
         {
-            let server = server.clone();
             let state = state.clone();
+            let stop = stop.clone();
             thread::spawn(move || {
-                for request in server.incoming_requests() {
+                for stream in listener.incoming() {
+                    if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let Ok(stream) = stream else { continue };
+                    stream.set_nodelay(true).ok();
                     let root = root.clone();
                     let state = state.clone();
-                    thread::spawn(move || answer(request, &root, &state));
+                    thread::spawn(move || {
+                        connection(stream, &root, &state);
+                    });
                 }
             });
         }
-        Site { server, state, port }
+        Site { port, state, stop }
     }
 
     /// The editor's demo pages and modules: the repository's `web/` directory.
@@ -111,12 +124,46 @@ impl Site {
 
 impl Drop for Site {
     fn drop(&mut self) {
-        self.server.unblock();
+        self.stop.store(true, Ordering::Relaxed);
+        // Wakes the accept loop so that it sees the flag.
+        TcpStream::connect(("127.0.0.1", self.port)).ok();
     }
 }
 
-fn answer(request: tiny_http::Request, root: &Path, state: &Mutex<State>) {
-    let url = request.url().to_string();
+/// Answers the requests of one connection until the client closes it.
+fn connection(mut stream: TcpStream, root: &Path, state: &Mutex<State>) -> Option<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(120))).ok()?;
+    let mut reader = BufReader::new(stream.try_clone().ok()?);
+    loop {
+        let mut request_line = String::new();
+        if reader.read_line(&mut request_line).ok()? == 0 {
+            return Some(());
+        }
+        // The headers: only `Connection: close` matters.
+        let mut close = false;
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).ok()? == 0 {
+                return Some(());
+            }
+            if line == "\r\n" || line == "\n" {
+                break;
+            }
+            if line.to_ascii_lowercase().starts_with("connection:") && line.to_ascii_lowercase().contains("close") {
+                close = true;
+            }
+        }
+        let mut parts = request_line.split_whitespace();
+        let method = parts.next()?.to_string();
+        let url = parts.next()?.to_string();
+        respond(&mut stream, &method, &url, close, root, state)?;
+        if close {
+            return Some(());
+        }
+    }
+}
+
+fn respond(stream: &mut TcpStream, method: &str, url: &str, close: bool, root: &Path, state: &Mutex<State>) -> Option<()> {
     let path = decode(url.split(['?', '#']).next().unwrap_or("/"));
     let rules: Vec<Rule> = {
         let state = state.lock().unwrap();
@@ -127,29 +174,31 @@ fn answer(request: tiny_http::Request, root: &Path, state: &Mutex<State>) {
             thread::sleep(*d);
         }
     }
-    let reply = |request: tiny_http::Request, status: u16, body: Vec<u8>, kind: &'static str| {
-        if status >= 400 {
-            state.lock().unwrap().failures.push((status, path.clone()));
-        }
-        // Every response closes its connection: tiny_http serves keep-alive connections from a
-        // small thread pool, which a browser's idle speculative connections can fill up.
-        let headers = vec![Header::from_bytes("content-type", kind).unwrap(), Header::from_bytes("connection", "close").unwrap()];
-        request.respond(Response::new(StatusCode(status), headers, body.as_slice(), Some(body.len()), None)).ok();
-    };
-    if rules.iter().any(|r| matches!(r, Rule::Fail)) {
-        return reply(request, 404, Vec::new(), "text/plain");
-    }
     let relative = path.trim_start_matches('/');
-    if relative.split(['/', '\\']).any(|part| part == "..") {
-        return reply(request, 403, Vec::new(), "text/plain");
-    }
-    let file = if relative.is_empty() || relative.ends_with('/') {
-        root.join(relative).join("index.html")
+    let (status, kind, body) = if rules.iter().any(|r| matches!(r, Rule::Fail)) {
+        (404, "text/plain", Vec::new())
+    } else if relative.split(['/', '\\']).any(|part| part == "..") {
+        (403, "text/plain", Vec::new())
     } else {
-        root.join(relative)
+        let file = if relative.is_empty() || relative.ends_with('/') { root.join(relative).join("index.html") } else { root.join(relative) };
+        match std::fs::read(&file) {
+            Ok(body) => (200, content_type(&file), body),
+            Err(_) => (404, "text/plain", Vec::new()),
+        }
     };
-    match std::fs::read(&file) {
-        Ok(body) => reply(request, 200, body, content_type(&file)),
-        Err(_) => reply(request, 404, Vec::new(), "text/plain"),
+    if status >= 400 {
+        state.lock().unwrap().failures.push((status, path));
     }
+    let reason = match status {
+        200 => "OK",
+        403 => "Forbidden",
+        _ => "Not Found",
+    };
+    let connection = if close { "close" } else { "keep-alive" };
+    let head = format!("HTTP/1.1 {status} {reason}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: {connection}\r\n\r\n", body.len());
+    stream.write_all(head.as_bytes()).ok()?;
+    if method != "HEAD" {
+        stream.write_all(&body).ok()?;
+    }
+    stream.flush().ok()
 }
