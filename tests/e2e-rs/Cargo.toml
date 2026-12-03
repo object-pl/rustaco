@@ -1,0 +1,17 @@
+[package]
+name = "rustaco-e2e"
+version = "0.0.0"
+description = "Browser tests of the Rustaco web editor: Chromium over CDP, Firefox over WebDriver BiDi"
+publish = false
+edition = "2024"
+license = "MIT"
+
+# Not part of the main workspace: the tests need browsers (scripts/e2e.sh runs them), and
+# a separate lock file keeps these dependencies out of the editor's `cargo deny` audit
+# scope and out of `cargo test --workspace`. `scripts/ci.sh` audits this crate as well.
+[workspace]
+
+[dependencies]
+serde_json = "1.0.154"
+tiny_http = "0.12.0"
+tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
