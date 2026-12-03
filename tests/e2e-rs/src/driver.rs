@@ -185,7 +185,7 @@ impl Driver {
                         return Ok(());
                     }
                     if start.elapsed() > Duration::from_secs(10) {
-                        let more = self.evaluate("(async () => document.visibilityState + \" focus=\" + document.hasFocus() + \" \" + performance.getEntriesByType(\"resource\").map((r) => r.name.split(\"/\").pop() + \":\" + Math.round(r.responseEnd)).join(\",\"))()").unwrap_or_default();
+                        let more = self.evaluate("(async () => typeof window.model + typeof window.left + typeof window.right + \" \" + document.visibilityState + \" focus=\" + document.hasFocus() + \" \" + performance.getEntriesByType(\"resource\").map((r) => r.name.split(\"/\").pop() + \":\" + Math.round(r.responseEnd)).join(\",\"))()").unwrap_or_default();
                         return Err(format!("{url} did not finish loading ({state}) {more}"));
                     }
                 }
