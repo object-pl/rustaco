@@ -27,7 +27,7 @@ The editor module is about 370 KB gzipped; each language module (235 to 630 KB) 
 cargo test
 ```
 
-The crate layout is in [ARCHITECTURE.md](ARCHITECTURE.md), the plan in [ROADMAP.md](ROADMAP.md). Guides: [embedding in a web page](docs/embedding-web.md), [embedding in a native application](docs/embedding-desktop.md), [adding a language](docs/adding-a-language.md); measurements in [docs/performance.md](docs/performance.md); the frozen 1.0 API and the decisions behind it in [docs/api-review.md](docs/api-review.md).
+The crate layout is in [ARCHITECTURE.md](ARCHITECTURE.md), the plan in [ROADMAP.md](ROADMAP.md). Guides: [embedding in a web page](docs/embedding-web.md), [embedding in a native application](docs/embedding-desktop.md), [adding a language](docs/adding-a-language.md); testing in [docs/testing.md](docs/testing.md); measurements in [docs/performance.md](docs/performance.md); the frozen 1.0 API and the decisions behind it in [docs/api-review.md](docs/api-review.md).
 
 Browser demo (requires `wasm-bindgen-cli` 0.2.130, the `wasm32-unknown-unknown` target and clang; on Windows a portable LLVM unpacked into `~/tools` is found automatically):
 
@@ -36,11 +36,13 @@ Browser demo (requires `wasm-bindgen-cli` 0.2.130, the `wasm32-unknown-unknown` 
 cd web && python -m http.server 8765
 ```
 
-Checks (the same script CI runs; `--e2e` adds the Playwright tests in Chromium, Firefox and WebKit):
+Checks (the same script CI runs; `--e2e` adds the browser tests in Chromium and Firefox, written in Rust, see [docs/testing.md](docs/testing.md)):
 
 ```
 ./scripts/ci.sh
 ./scripts/ci.sh --e2e
+./scripts/e2e.sh              # the browser tests alone
+./scripts/e2e-bundlers.sh     # Vite and webpack builds of the npm package: the only check that needs Node
 cargo bench -p rustaco-view
 cd fuzz && cargo +nightly fuzz run document_ops
 ```

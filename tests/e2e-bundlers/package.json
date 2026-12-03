@@ -1,0 +1,13 @@
+{
+  "name": "rustaco-e2e-bundlers",
+  "private": true,
+  "type": "module",
+  "description": "Builds tiny apps from the packed rustaco npm package with Vite and webpack. Needs Node because it tests npm bundlers.",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "vite": "^7.0.0",
+    "webpack": "^5.100.0"
+  }
+}
