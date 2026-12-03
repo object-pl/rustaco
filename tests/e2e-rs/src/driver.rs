@@ -312,7 +312,7 @@ impl Driver {
                 let list: Vec<Value> = actions
                     .iter()
                     .map(|a| match a.kind {
-                        MouseKind::Move => json!({ "type": "pointerMove", "x": a.x.round() as i64, "y": a.y.round() as i64, "origin": "viewport" }),
+                        MouseKind::Move => json!({ "type": "pointerMove", "x": a.x, "y": a.y, "origin": "viewport" }),
                         MouseKind::Down => json!({ "type": "pointerDown", "button": a.button.map_or(0, Button::bidi) }),
                         MouseKind::Up => json!({ "type": "pointerUp", "button": a.button.map_or(0, Button::bidi) }),
                     })
