@@ -131,8 +131,10 @@ fn answer(request: tiny_http::Request, root: &Path, state: &Mutex<State>) {
         if status >= 400 {
             state.lock().unwrap().failures.push((status, path.clone()));
         }
-        let header = Header::from_bytes("content-type", kind).unwrap();
-        request.respond(Response::new(StatusCode(status), vec![header], body.as_slice(), Some(body.len()), None)).ok();
+        // Every response closes its connection: tiny_http serves keep-alive connections from a
+        // small thread pool, which a browser's idle speculative connections can fill up.
+        let headers = vec![Header::from_bytes("content-type", kind).unwrap(), Header::from_bytes("connection", "close").unwrap()];
+        request.respond(Response::new(StatusCode(status), headers, body.as_slice(), Some(body.len()), None)).ok();
     };
     if rules.iter().any(|r| matches!(r, Rule::Fail)) {
         return reply(request, 404, Vec::new(), "text/plain");
