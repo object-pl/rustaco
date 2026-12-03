@@ -52,8 +52,10 @@ fn check(dist: PathBuf) {
     assert!(colours["a"].i() > 2, "rust text has more than one colour: {colours}");
     assert!(colours["b"].i() > 2, "wgsl text has more than one colour: {colours}");
 
-    assert_eq!(page.site().failures(), Vec::<String>::new());
-    let noise = |m: &String| !m.contains("GL Driver Message");
+    // Chromium asks for /favicon.ico of a page that has none; Playwright's Chromium does not.
+    let missing: Vec<String> = page.site().failures().into_iter().filter(|f| !f.ends_with("/favicon.ico")).collect();
+    assert_eq!(missing, Vec::<String>::new());
+    let noise = |m: &String| !m.contains("GL Driver Message") && !m.contains("favicon.ico");
     let mut warnings: Vec<String> = page.warnings().into_iter().filter(noise).collect();
     warnings.extend(page.errors().into_iter().filter(noise));
     assert_eq!(warnings, Vec::<String>::new());

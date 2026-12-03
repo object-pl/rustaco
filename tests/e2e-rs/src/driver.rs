@@ -56,7 +56,10 @@ impl Shared {
                     "error" => "error",
                     _ => "log",
                 };
-                let text = entry["text"].as_str().unwrap_or("").to_string();
+                // The URL of a failed request is in a field of its own; it belongs in the text.
+                let text = format!("{} {}", entry["text"].as_str().unwrap_or(""), entry["url"].as_str().unwrap_or(""))
+                    .trim()
+                    .to_string();
                 self.console.lock().unwrap().push(ConsoleMessage { kind: kind.to_string(), text });
             }
             "Runtime.exceptionThrown" => {
