@@ -351,19 +351,19 @@ pub struct Locator<'a> {
     chain: Vec<(String, Option<usize>)>,
 }
 
-impl Locator<'_> {
+impl<'a> Locator<'a> {
     /// Elements matching `selector` inside this locator's elements.
-    pub fn locator(&self, selector: &str) -> Locator<'_> {
+    pub fn locator(&self, selector: &str) -> Locator<'a> {
         let mut chain = self.chain.clone();
         chain.push((selector.to_string(), None));
         Locator { page: self.page, chain }
     }
 
-    pub fn first(&self) -> Locator<'_> {
+    pub fn first(&self) -> Locator<'a> {
         self.nth(0)
     }
 
-    pub fn nth(&self, n: usize) -> Locator<'_> {
+    pub fn nth(&self, n: usize) -> Locator<'a> {
         let mut chain = self.chain.clone();
         chain.last_mut().expect("a selector").1 = Some(n);
         Locator { page: self.page, chain }

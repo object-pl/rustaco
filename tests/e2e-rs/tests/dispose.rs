@@ -266,7 +266,12 @@ e2e!(creating_and_disposing_50_editors_leaves_no_listeners_observers_intervals_o
         }"#,
     );
     // The demo page's own editor stays: the counts after 50 rounds equal the counts before.
-    assert_eq!(alive["after"], alive["before"]);
+    for what in ["listeners", "observers", "intervals"] {
+        assert_eq!(alive["after"][what], alive["before"][what], "{what}");
+    }
+    // The page's own editor may have one animation frame pending at the moment of sampling,
+    // before or after; a leak would add a frame per editor, not one.
+    assert!(alive["after"]["frames"].i() <= alive["before"]["frames"].i().max(1), "{alive}");
     assert_eq!(alive["children"], json!(0));
     settle(page, 800);
     assert_eq!(page.errors(), Vec::<String>::new());
