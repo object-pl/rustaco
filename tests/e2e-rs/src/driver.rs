@@ -184,8 +184,9 @@ impl Driver {
                     if state.starts_with("complete ") && state.ends_with(url) {
                         return Ok(());
                     }
-                    if start.elapsed() > Duration::from_secs(60) {
-                        return Err(format!("{url} did not finish loading ({state})"));
+                    if start.elapsed() > Duration::from_secs(10) {
+                        let more = self.evaluate("(async () => document.visibilityState + \" focus=\" + document.hasFocus() + \" \" + performance.getEntriesByType(\"resource\").map((r) => r.name.split(\"/\").pop() + \":\" + Math.round(r.responseEnd)).join(\",\"))()").unwrap_or_default();
+                        return Err(format!("{url} did not finish loading ({state}) {more}"));
                     }
                 }
             }
