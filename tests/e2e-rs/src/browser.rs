@@ -202,6 +202,10 @@ user_pref("browser.search.update", false);
 user_pref("media.gmp-manager.url", "");
 user_pref("dom.disable_open_during_load", false);
 user_pref("focusmanager.testmode", true);
+// Software WebGL, so the WebGL text layer works without a GPU.
+user_pref("webgl.force-enabled", true);
+user_pref("webgl.forbid-software", false);
+user_pref("webgl.enable-webgl2", true);
 "#;
 
 fn launch_firefox() -> (Process, Driver, Arc<Shared>) {
