@@ -69,7 +69,15 @@ impl Page {
     /// A new browser whose pages load from `site`.
     pub fn launch_on(kind: BrowserKind, site: Site) -> Page {
         let (process, driver, shared) = browser::launch(kind);
-        Page { driver, shared, kind, site, lsp: OnceLock::new(), input: Mutex::new(Input::default()), _process: process }
+        Page {
+            driver,
+            shared,
+            kind,
+            site,
+            lsp: OnceLock::new(),
+            input: Mutex::new(Input::default()),
+            _process: process,
+        }
     }
 
     pub fn site(&self) -> &Site {
@@ -105,9 +113,14 @@ impl Page {
             Some(a) => format!("({function})({a})"),
             None => format!("({function})()"),
         };
-        let expression = format!("(async () => {{ const r = await {call}; return r === undefined ? '' : JSON.stringify(r); }})()");
+        let expression =
+            format!("(async () => {{ const r = await {call}; return r === undefined ? '' : JSON.stringify(r); }})()");
         let text = self.driver.evaluate(&expression)?;
-        if text.is_empty() { Ok(Value::Null) } else { serde_json::from_str(&text).map_err(|e| format!("result is not JSON: {e}")) }
+        if text.is_empty() {
+            Ok(Value::Null)
+        } else {
+            serde_json::from_str(&text).map_err(|e| format!("result is not JSON: {e}"))
+        }
     }
 
     /// Waits until `function` returns something truthy.
@@ -417,8 +430,14 @@ impl<'a> Locator<'a> {
     /// Position and size in viewport coordinates.
     pub fn bounding_box(&self) -> Rect {
         self.wait_visible();
-        let v = self.run("const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height };");
-        Rect { x: v["x"].as_f64().unwrap(), y: v["y"].as_f64().unwrap(), width: v["width"].as_f64().unwrap(), height: v["height"].as_f64().unwrap() }
+        let v = self
+            .run("const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height };");
+        Rect {
+            x: v["x"].as_f64().unwrap(),
+            y: v["y"].as_f64().unwrap(),
+            width: v["width"].as_f64().unwrap(),
+            height: v["height"].as_f64().unwrap(),
+        }
     }
 
     pub fn click(&self) {

@@ -70,8 +70,16 @@ const GUTTER: &str = r#"() => {
 
 e2e!(markers_of_two_owners_coexist_an_empty_list_clears_one_owner, |page| {
     open_default(page);
-    set_markers(page, "lint", json!([{ "severity": "error", "message": "bad alpha", "range": { "start": 0, "end": 5 }, "source": "lint", "code": "E1" }]));
-    set_markers(page, "style", json!([{ "severity": "warning", "message": "odd beta", "range": { "start": 6, "end": 10 } }]));
+    set_markers(
+        page,
+        "lint",
+        json!([{ "severity": "error", "message": "bad alpha", "range": { "start": 0, "end": 5 }, "source": "lint", "code": "E1" }]),
+    );
+    set_markers(
+        page,
+        "style",
+        json!([{ "severity": "warning", "message": "odd beta", "range": { "start": 6, "end": 10 } }]),
+    );
     let all = markers(page, None);
     let rows: Vec<Value> = all
         .iter()
@@ -104,7 +112,11 @@ e2e!(markers_draw_in_the_diagnostic_style_and_go_away_when_cleared, |page| {
 
 e2e!(hover_shows_the_marker_message_and_source_and_a_hover_provider_adds_its_text, |page| {
     open_default(page);
-    set_markers(page, "lint", json!([{ "severity": "error", "message": "bad alpha", "range": { "start": 0, "end": 5 }, "source": "lint", "code": "E1" }]));
+    set_markers(
+        page,
+        "lint",
+        json!([{ "severity": "error", "message": "bad alpha", "range": { "start": 0, "end": 5 }, "source": "lint", "code": "E1" }]),
+    );
     set_cursor(page, 2);
     show_hover(page);
     let hover = page.locator(HOVER);
@@ -178,7 +190,11 @@ e2e!(f8_and_shift_f8_step_through_the_markers_and_wrap_around, |page| {
 
 e2e!(markers_move_with_edits, |page| {
     open_default(page);
-    set_markers(page, "lint", json!([{ "severity": "error", "message": "beta is wrong", "range": { "start": 6, "end": 10 } }]));
+    set_markers(
+        page,
+        "lint",
+        json!([{ "severity": "error", "message": "beta is wrong", "range": { "start": 6, "end": 10 } }]),
+    );
     set_cursor(page, 0);
     page.type_text(">>> ");
     let m = &markers(page, None)[0];
@@ -190,11 +206,21 @@ e2e!(markers_move_with_edits, |page| {
 
 e2e!(ranges_are_clamped_to_the_text_and_an_empty_range_covers_one_char, |page| {
     open(page, "abc", "markers-test");
-    set_markers(page, "lint", json!([{ "severity": "hint", "message": "past the end", "range": { "start": 1, "end": 99 } }]));
-    let ranges: Vec<Value> = markers(page, None).iter().map(|m| json!([m["range"]["start"], m["range"]["end"]])).collect();
+    set_markers(
+        page,
+        "lint",
+        json!([{ "severity": "hint", "message": "past the end", "range": { "start": 1, "end": 99 } }]),
+    );
+    let ranges: Vec<Value> =
+        markers(page, None).iter().map(|m| json!([m["range"]["start"], m["range"]["end"]])).collect();
     assert_eq!(ranges, vec![json!([1, 3])]);
-    set_markers(page, "empty", json!([{ "severity": "info", "message": "empty range", "range": { "start": 1, "end": 1 } }]));
-    let ranges: Vec<Value> = markers(page, Some("empty")).iter().map(|m| json!([m["range"]["start"], m["range"]["end"]])).collect();
+    set_markers(
+        page,
+        "empty",
+        json!([{ "severity": "info", "message": "empty range", "range": { "start": 1, "end": 1 } }]),
+    );
+    let ranges: Vec<Value> =
+        markers(page, Some("empty")).iter().map(|m| json!([m["range"]["start"], m["range"]["end"]])).collect();
     assert_eq!(ranges, vec![json!([1, 2])]);
 });
 
@@ -209,7 +235,11 @@ e2e!(markers_show_in_every_editor_of_the_model, |page| {
             window.second = await createEditor(host, { model: window.editor.getModel() });
         }"#,
     );
-    set_markers(page, "lint", json!([{ "severity": "error", "message": "seen twice", "range": { "start": 0, "end": 5 } }]));
+    set_markers(
+        page,
+        "lint",
+        json!([{ "severity": "error", "message": "seen twice", "range": { "start": 0, "end": 5 } }]),
+    );
     let gutter = |name: &str| {
         page.eval_with(
             r#"(n) => {

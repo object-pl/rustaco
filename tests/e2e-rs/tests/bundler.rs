@@ -23,7 +23,10 @@ fn check(dist: PathBuf) {
     assert_eq!(page.eval("() => window.done"), json!([true, true]));
     assert_eq!(page.eval("() => window.failures"), json!([]));
     // The language modules run in the worker: its link to each model exists.
-    assert_eq!(page.eval("() => [window.editors.a, window.editors.b].map((e) => !!e.getModel().syntax)"), json!([true, true]));
+    assert_eq!(
+        page.eval("() => [window.editors.a, window.editors.b].map((e) => !!e.getModel().syntax)"),
+        json!([true, true])
+    );
 
     // Pixels of the canvas: highlighted text has several text colours, plain text one.
     let colours = page.eval(

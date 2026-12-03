@@ -86,7 +86,12 @@ pub fn executable(kind: BrowserKind) -> PathBuf {
 
 fn fresh_dir(kind: BrowserKind) -> PathBuf {
     static COUNT: AtomicU32 = AtomicU32::new(0);
-    let dir = crate_dir().join("target/profiles").join(format!("{}-{}-{}", kind.name(), std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
+    let dir = crate_dir().join("target/profiles").join(format!(
+        "{}-{}-{}",
+        kind.name(),
+        std::process::id(),
+        COUNT.fetch_add(1, Ordering::Relaxed)
+    ));
     fs::create_dir_all(&dir).expect("profile directory");
     dir
 }
@@ -158,7 +163,8 @@ fn launch_chromium() -> (Process, Driver, Arc<Shared>) {
 
     let shared = Arc::new(Shared::default());
     let events = shared.clone();
-    let conn = Conn::connect(&format!("127.0.0.1:{port}"), &path, move |e| events.on_cdp_event(&e)).expect("DevTools connection");
+    let conn = Conn::connect(&format!("127.0.0.1:{port}"), &path, move |e| events.on_cdp_event(&e))
+        .expect("DevTools connection");
     let target = conn.call("Target.createTarget", json!({ "url": "about:blank" }), None).expect("create page");
     let attached = conn
         .call("Target.attachToTarget", json!({ "targetId": target["targetId"], "flatten": true }), None)
@@ -202,10 +208,6 @@ user_pref("browser.search.update", false);
 user_pref("media.gmp-manager.url", "");
 user_pref("dom.disable_open_during_load", false);
 user_pref("focusmanager.testmode", true);
-// Software WebGL, so the WebGL text layer works without a GPU.
-user_pref("webgl.force-enabled", true);
-user_pref("webgl.forbid-software", false);
-user_pref("webgl.enable-webgl2", true);
 "#;
 
 fn launch_firefox() -> (Process, Driver, Arc<Shared>) {

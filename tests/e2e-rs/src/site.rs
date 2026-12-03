@@ -163,7 +163,14 @@ fn connection(mut stream: TcpStream, root: &Path, state: &Mutex<State>) -> Optio
     }
 }
 
-fn respond(stream: &mut TcpStream, method: &str, url: &str, close: bool, root: &Path, state: &Mutex<State>) -> Option<()> {
+fn respond(
+    stream: &mut TcpStream,
+    method: &str,
+    url: &str,
+    close: bool,
+    root: &Path,
+    state: &Mutex<State>,
+) -> Option<()> {
     let path = decode(url.split(['?', '#']).next().unwrap_or("/"));
     let rules: Vec<Rule> = {
         let state = state.lock().unwrap();
@@ -180,7 +187,11 @@ fn respond(stream: &mut TcpStream, method: &str, url: &str, close: bool, root: &
     } else if relative.split(['/', '\\']).any(|part| part == "..") {
         (403, "text/plain", Vec::new())
     } else {
-        let file = if relative.is_empty() || relative.ends_with('/') { root.join(relative).join("index.html") } else { root.join(relative) };
+        let file = if relative.is_empty() || relative.ends_with('/') {
+            root.join(relative).join("index.html")
+        } else {
+            root.join(relative)
+        };
         match std::fs::read(&file) {
             Ok(body) => (200, content_type(&file), body),
             Err(_) => (404, "text/plain", Vec::new()),
@@ -195,7 +206,10 @@ fn respond(stream: &mut TcpStream, method: &str, url: &str, close: bool, root: &
         _ => "Not Found",
     };
     let connection = if close { "close" } else { "keep-alive" };
-    let head = format!("HTTP/1.1 {status} {reason}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: {connection}\r\n\r\n", body.len());
+    let head = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: {connection}\r\n\r\n",
+        body.len()
+    );
     stream.write_all(head.as_bytes()).ok()?;
     if method != "HEAD" {
         stream.write_all(&body).ok()?;

@@ -20,21 +20,60 @@ jobs:
       - name: Checks
         run: ./scripts/ci.sh
 
+  # Browser tests in Chromium and Firefox (tests/e2e-rs, docs/testing.md). No Node: the
+  # browsers are downloaded by scripts/e2e-browsers.sh, and the libraries they load come from apt.
   e2e:
     runs-on: docker
-    container: mcr.microsoft.com/playwright:v1.65.1-noble
+    container: rust:1
     needs: check
+    env:
+      CARGO_TERM_COLOR: always
+      RUSTACO_E2E_NO_SANDBOX: "1"
     steps:
       - uses: actions/checkout@v4
-      - name: Rust
+      - name: System packages
         run: |
-          apt-get update && apt-get install -y --no-install-recommends clang llvm
-          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --target wasm32-unknown-unknown
-          . "$HOME/.cargo/env"
+          apt-get update && apt-get install -y --no-install-recommends \
+            clang llvm curl unzip xz-utils ca-certificates fonts-liberation \
+            libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 \
+            libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2 libpango-1.0-0 \
+            libcairo2 libx11-6 libxcb1 libxext6 libgtk-3-0 libdbus-glib-1-2 libxt6
+          rustup target add wasm32-unknown-unknown
+      - name: Build the editor
+        run: |
           cargo install --locked wasm-bindgen-cli@0.2.130
           ./scripts/build-web.sh
       - name: Browser tests
-        run: cd tests/e2e && npm ci && npm test
+        run: ./scripts/e2e.sh
+
+  # Vite and webpack building the npm package. The one job that needs Node, because it
+  # tests npm bundlers.
+  e2e-bundlers:
+    runs-on: docker
+    container: node:22-bookworm
+    needs: check
+    env:
+      CARGO_TERM_COLOR: always
+      RUSTACO_E2E_NO_SANDBOX: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages and Rust
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends \
+            clang llvm curl unzip xz-utils ca-certificates fonts-liberation \
+            libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 \
+            libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2 libpango-1.0-0 \
+            libcairo2 libx11-6 libxcb1 libxext6
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --target wasm32-unknown-unknown
+      - name: Build the editor
+        run: |
+          . "$HOME/.cargo/env"
+          cargo install --locked wasm-bindgen-cli@0.2.130
+          ./scripts/build-web.sh
+      - name: Bundler check
+        run: |
+          . "$HOME/.cargo/env"
+          ./scripts/e2e-bundlers.sh
 
   fuzz:
     runs-on: docker

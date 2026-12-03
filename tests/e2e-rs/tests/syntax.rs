@@ -105,7 +105,8 @@ e2e!(the_language_module_keeps_the_same_text_through_every_kind_of_edit, |page| 
 e2e!(set_value_resets_the_language_module_unknown_languages_are_refused, |page| {
     open(page, "a", "json");
     page.eval("() => window.editor.setValue('{\"k\": 1}')");
-    let text = page.eval("() => { const m = window.editor.getModel(); m.syncHighlighter(); return m.highlighter.text(); }");
+    let text =
+        page.eval("() => { const m = window.editor.getModel(); m.syncHighlighter(); return m.highlighter.text(); }");
     assert_eq!(text, json!("{\"k\": 1}"));
     assert_eq!(page.eval("() => window.editor.getModel().setLanguage('klingon')"), json!(false));
     assert_eq!(page.eval("() => window.editor.getModel().setLanguage('')"), json!(true));
@@ -179,7 +180,10 @@ e2e!(sql_kotlin_and_dockerfile_are_coloured_by_the_text_mate_module, |page| {
     assert!(loaded_has(page, "syntax-textmate/"));
 
     for (lang, text) in [("kotlin", "fun main() {}"), ("dockerfile", "FROM rust:1")] {
-        let ok = page.eval_with("([l, t]) => { window.editor.setValue(t); return window.editor.getModel().setLanguage(l); }", json!([lang, text]));
+        let ok = page.eval_with(
+            "([l, t]) => { window.editor.setValue(t); return window.editor.getModel().setLanguage(l); }",
+            json!([lang, text]),
+        );
         assert_eq!(ok, json!(true));
         assert_ne!(color_at(page, 0), plain_text, "{lang}");
     }
@@ -284,7 +288,9 @@ e2e!(rulers_and_indentation_guides_are_drawn, |page| {
 e2e!(fold_regions_come_from_the_syntax_tree, |page| {
     open(page, "fn f() {\n    g(\n        1,\n    );\n}\nend", "rust");
     page.eval("() => window.editor.refreshFolding()");
-    page.eval("() => { window.editor.setSelections([{ anchor: 12, head: 12 }]); window.editor.runCommand('editor.fold'); }");
+    page.eval(
+        "() => { window.editor.setSelections([{ anchor: 12, head: 12 }]); window.editor.runCommand('editor.fold'); }",
+    );
     // The cursor is on line 1, which heads the call's arguments; only line 2 is hidden.
     assert_eq!(page.eval("() => Array.from(window.editor.core.visibleLines())"), json!([0, 2, 3, 6]));
 });

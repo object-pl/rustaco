@@ -212,7 +212,9 @@ e2e!(chords_and_custom_keybindings, |page| {
     page.press(&format!("{MOD}+k"));
     page.press(&format!("{MOD}+x"));
     assert_eq!(value(page), "a\nb");
-    page.eval("() => window.editor.addKeybindings([{ key: 'ctrl+shift+u', command: 'editor.action.transformToUppercase' }])");
+    page.eval(
+        "() => window.editor.addKeybindings([{ key: 'ctrl+shift+u', command: 'editor.action.transformToUppercase' }])",
+    );
     page.eval("() => window.editor.setSelections([{ anchor: 0, head: 3 }])");
     page.press("Control+Shift+u");
     assert_eq!(value(page), "A\nB");

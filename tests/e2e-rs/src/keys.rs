@@ -84,8 +84,8 @@ const PRINTABLE: &[(&str, char, char, u32)] = &[
 ];
 
 const LETTER_CODES: [&str; 26] = [
-    "KeyA", "KeyB", "KeyC", "KeyD", "KeyE", "KeyF", "KeyG", "KeyH", "KeyI", "KeyJ", "KeyK", "KeyL", "KeyM",
-    "KeyN", "KeyO", "KeyP", "KeyQ", "KeyR", "KeyS", "KeyT", "KeyU", "KeyV", "KeyW", "KeyX", "KeyY", "KeyZ",
+    "KeyA", "KeyB", "KeyC", "KeyD", "KeyE", "KeyF", "KeyG", "KeyH", "KeyI", "KeyJ", "KeyK", "KeyL", "KeyM", "KeyN",
+    "KeyO", "KeyP", "KeyQ", "KeyR", "KeyS", "KeyT", "KeyU", "KeyV", "KeyW", "KeyX", "KeyY", "KeyZ",
 ];
 
 const FUNCTION_CODES: [&str; 12] = ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"];
@@ -122,7 +122,14 @@ pub fn lookup(name: &str) -> Option<Key> {
         _ => {
             if let Some(i) = FUNCTION_CODES.iter().position(|c| *c == name) {
                 let webdriver = char::from_u32(0xE031 + i as u32).unwrap().to_string();
-                return Some(Key { key: name.into(), code: FUNCTION_CODES[i], key_code: 112 + i as u32, text: String::new(), location: 0, webdriver });
+                return Some(Key {
+                    key: name.into(),
+                    code: FUNCTION_CODES[i],
+                    key_code: 112 + i as u32,
+                    text: String::new(),
+                    location: 0,
+                    webdriver,
+                });
             }
             // A code name such as "BracketLeft" or "KeyA" stands for the unshifted key.
             if let Some(&(code, ch, _, kc)) = PRINTABLE.iter().find(|p| p.0 == name) {

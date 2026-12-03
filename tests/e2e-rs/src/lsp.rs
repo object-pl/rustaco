@@ -130,8 +130,16 @@ fn handle(message: &Value, docs: &mut HashMap<String, Text>) -> Vec<Value> {
                     continue;
                 }
                 let r = &change["range"];
-                let from = offset_of(&text, r["start"]["line"].as_u64().unwrap_or(0) as usize, r["start"]["character"].as_u64().unwrap_or(0) as usize);
-                let to = offset_of(&text, r["end"]["line"].as_u64().unwrap_or(0) as usize, r["end"]["character"].as_u64().unwrap_or(0) as usize);
+                let from = offset_of(
+                    &text,
+                    r["start"]["line"].as_u64().unwrap_or(0) as usize,
+                    r["start"]["character"].as_u64().unwrap_or(0) as usize,
+                );
+                let to = offset_of(
+                    &text,
+                    r["end"]["line"].as_u64().unwrap_or(0) as usize,
+                    r["end"]["character"].as_u64().unwrap_or(0) as usize,
+                );
                 text.splice(from..to.max(from), new);
             }
             let out = vec![diagnose(&uri, &text)];
@@ -174,14 +182,21 @@ fn handle(message: &Value, docs: &mut HashMap<String, Text>) -> Vec<Value> {
         }
         "textDocument/references" => {
             let list: Vec<Value> = word_at(doc, at)
-                .map(|(w, _, _)| occurrences(doc, &w).into_iter().map(|o| json!({ "uri": uri, "range": range(doc, o) })).collect())
+                .map(|(w, _, _)| {
+                    occurrences(doc, &w).into_iter().map(|o| json!({ "uri": uri, "range": range(doc, o) })).collect()
+                })
                 .unwrap_or_default();
             reply(json!(list))
         }
         "textDocument/rename" => {
             let new_name = params["newName"].as_str().unwrap_or("");
             let edits: Vec<Value> = word_at(doc, at)
-                .map(|(w, _, _)| occurrences(doc, &w).into_iter().map(|o| json!({ "range": range(doc, o), "newText": new_name })).collect())
+                .map(|(w, _, _)| {
+                    occurrences(doc, &w)
+                        .into_iter()
+                        .map(|o| json!({ "range": range(doc, o), "newText": new_name }))
+                        .collect()
+                })
                 .unwrap_or_default();
             reply(json!({ "changes": { uri.clone(): edits } }))
         }

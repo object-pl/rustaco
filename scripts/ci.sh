@@ -1,13 +1,16 @@
 #!/usr/bin/env sh
-# Every check CI runs, runnable locally. `--e2e` adds the browser tests.
+# Every check CI runs, runnable locally. `--e2e` adds the browser tests (Chromium and Firefox,
+# no Node; the bundler check that needs Node is ./scripts/e2e-bundlers.sh).
 set -e
 cd "$(dirname "$0")/.."
 
 echo "== format"
 cargo fmt --all --check
+cargo fmt --manifest-path tests/e2e-rs/Cargo.toml --check
 
 echo "== clippy (native)"
 cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --manifest-path tests/e2e-rs/Cargo.toml --all-targets -- -D warnings
 
 echo "== clippy (wasm)"
 . ./scripts/wasm-env.sh
@@ -23,6 +26,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 
 echo "== licenses and advisories"
 cargo deny check
+cargo deny --manifest-path tests/e2e-rs/Cargo.toml --config deny.toml check
 
 echo "== wasm build and size budget"
 ./scripts/build-web.sh
@@ -30,5 +34,5 @@ echo "== wasm build and size budget"
 
 if [ "$1" = "--e2e" ]; then
   echo "== browser tests"
-  (cd tests/e2e && npm ci && npm test)
+  ./scripts/e2e.sh
 fi

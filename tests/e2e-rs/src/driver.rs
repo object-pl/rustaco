@@ -61,7 +61,8 @@ impl Shared {
             }
             "Runtime.exceptionThrown" => {
                 let details = &params["exceptionDetails"];
-                let text = details["exception"]["description"].as_str().or(details["text"].as_str()).unwrap_or("exception");
+                let text =
+                    details["exception"]["description"].as_str().or(details["text"].as_str()).unwrap_or("exception");
                 self.errors.lock().unwrap().push(text.to_string());
             }
             "Page.loadEventFired" => {
@@ -175,7 +176,10 @@ impl Driver {
                 loop {
                     {
                         let guard = shared.loads.lock().unwrap();
-                        let (guard, _) = shared.loaded.wait_timeout_while(guard, Duration::from_millis(250), |loads| *loads <= before).unwrap();
+                        let (guard, _) = shared
+                            .loaded
+                            .wait_timeout_while(guard, Duration::from_millis(250), |loads| *loads <= before)
+                            .unwrap();
                         if *guard > before {
                             return Ok(());
                         }
@@ -190,9 +194,9 @@ impl Driver {
                     }
                 }
             }
-            Driver::Bidi { conn, context } => {
-                conn.call("browsingContext.navigate", json!({ "context": context, "url": url, "wait": "complete" }), None).map(|_| ())
-            }
+            Driver::Bidi { conn, context } => conn
+                .call("browsingContext.navigate", json!({ "context": context, "url": url, "wait": "complete" }), None)
+                .map(|_| ()),
         }
     }
 
@@ -206,7 +210,10 @@ impl Driver {
                     Some(session),
                 )?;
                 if let Some(details) = r.get("exceptionDetails") {
-                    let text = details["exception"]["description"].as_str().or(details["text"].as_str()).unwrap_or("exception");
+                    let text = details["exception"]["description"]
+                        .as_str()
+                        .or(details["text"].as_str())
+                        .unwrap_or("exception");
                     return Err(text.to_string());
                 }
                 Ok(r["result"]["value"].as_str().unwrap_or("").to_string())
@@ -239,7 +246,11 @@ impl Driver {
                 .call("Page.addScriptToEvaluateOnNewDocument", json!({ "source": source }), Some(session))
                 .map(|_| ()),
             Driver::Bidi { conn, .. } => conn
-                .call("script.addPreloadScript", json!({ "functionDeclaration": format!("() => {{ {source} }}") }), None)
+                .call(
+                    "script.addPreloadScript",
+                    json!({ "functionDeclaration": format!("() => {{ {source} }}") }),
+                    None,
+                )
                 .map(|_| ()),
         }
     }
@@ -279,7 +290,9 @@ impl Driver {
     /// Text that is not on the keyboard layout (accents, emoji, CJK).
     pub fn insert_text(&self, text: &str) -> Result<(), String> {
         match self {
-            Driver::Cdp { conn, session, .. } => conn.call("Input.insertText", json!({ "text": text }), Some(session)).map(|_| ()),
+            Driver::Cdp { conn, session, .. } => {
+                conn.call("Input.insertText", json!({ "text": text }), Some(session)).map(|_| ())
+            }
             Driver::Bidi { conn, context } => {
                 let mut list = Vec::new();
                 for ch in text.chars() {
@@ -317,7 +330,11 @@ impl Driver {
                         MouseKind::Up => json!({ "type": "pointerUp", "button": a.button.map_or(0, Button::bidi) }),
                     })
                     .collect();
-                perform(conn, context, json!({ "type": "pointer", "id": "mouse", "parameters": { "pointerType": "mouse" }, "actions": list }))
+                perform(
+                    conn,
+                    context,
+                    json!({ "type": "pointer", "id": "mouse", "parameters": { "pointerType": "mouse" }, "actions": list }),
+                )
             }
         }
     }

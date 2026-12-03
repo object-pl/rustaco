@@ -41,7 +41,11 @@ e2e!(a_server_over_websocket_sync_diagnostics_hover_completion_definition_rename
                 }"#,
             )
         },
-        |v| v.as_array().is_some_and(|a| a.len() == 1 && a[0][0] == json!(true) && a[0][1].as_str().is_some_and(|m| m.contains("TODO"))),
+        |v| {
+            v.as_array().is_some_and(|a| {
+                a.len() == 1 && a[0][0] == json!(true) && a[0][1].as_str().is_some_and(|m| m.contains("TODO"))
+            })
+        },
     );
 
     // Edits reach the server incrementally: a new TODO is reported.

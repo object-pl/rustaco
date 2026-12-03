@@ -1,6 +1,6 @@
 # Performance
 
-Measured on the development machine (Windows 11, release builds; browser numbers in Playwright's Chromium, Firefox and WebKit). Every figure comes from a benchmark or test in the repository, named in the last column.
+Measured on the development machine (Windows 11, release builds; browser numbers in Playwright's Chromium, Firefox and WebKit, from before the tests moved to `tests/e2e-rs` on 2026-12-03; the `perf_` tests there print their figure with `--nocapture`). Every figure comes from a benchmark or test in the repository, named in the last column.
 
 ## Editing and drawing
 
@@ -11,8 +11,8 @@ Measured on the development machine (Windows 11, release builds; browser numbers
 | Same, native frontend (1400x900 software frame) | 0.47 ms; the frame alone 0.23 ms | `cargo run -p rustaco-desktop --example frame_timing --release` |
 | Layout of a frame at the middle of 1,000,000 lines | 53 µs; with word wrap 0.16 ms | `cargo bench -p rustaco-view` |
 | Turning word wrap on for 1,000,000 lines | 0.3 to 0.45 s (computed for all lines) | `cargo bench -p rustaco-view` |
-| Keystroke on a 10 MB Rust file, parsing and an active search in the worker | median 0.7 to 1.0 ms Chromium, 0.8 ms WebKit, 1.2 to 1.4 ms Firefox | `tests/e2e/specs/worker.spec.js` (@perf) |
-| Keystroke on a 100,000-line Rust file, parsing on the main thread (no worker) | 7 to 8 ms | `tests/e2e/specs/syntax.spec.js` (@perf) |
+| Keystroke on a 10 MB Rust file, parsing and an active search in the worker | median 0.7 to 1.0 ms Chromium, 0.8 ms WebKit, 1.2 to 1.4 ms Firefox | `tests/e2e-rs/tests/worker.rs` (`perf_` test) |
+| Keystroke on a 100,000-line Rust file, parsing on the main thread (no worker) | 7 to 8 ms | `tests/e2e-rs/tests/syntax.rs` (`perf_` test) |
 
 Nearly all of the browser keystroke cost with the worker is drawing the frame on the canvas; Firefox draws canvas text more slowly than the other engines.
 
@@ -22,7 +22,7 @@ Nearly all of the browser keystroke cost with the worker is drawing the frame on
 |---|---|---|
 | Incremental reparse after one keystroke, 100,000-line Rust file | about 4 ms (tree-sitter walks the top-level nodes) | ARCHITECTURE.md |
 | TextMate highlighting of 2,000 SQL lines | 125 ms | `crates/rustaco-syntax/tests/textmate.rs` |
-| Diff of two 100,000-line files with 1,000 changed lines | 124 ms native; 126 to 147 ms in the worker | `cargo bench -p rustaco-view` ("diff two 100k-line files"), `tests/e2e/specs/diff.spec.js` (@perf) |
+| Diff of two 100,000-line files with 1,000 changed lines | 124 ms native; 126 to 147 ms in the worker | `cargo bench -p rustaco-view` ("diff two 100k-line files"), `tests/e2e-rs/tests/diff.rs` (`perf_` test) |
 
 ## Size
 

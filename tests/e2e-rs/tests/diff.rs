@@ -68,7 +68,8 @@ e2e!(inline_view_shows_deleted_lines_between_the_lines, |page| {
 
 e2e!(unchanged_stretches_collapse, |page| {
     let lines: Vec<String> = (0..40).map(|i| format!("line {i}")).collect();
-    let changed: Vec<String> = lines.iter().enumerate().map(|(i, l)| if i == 20 { "changed".to_string() } else { l.clone() }).collect();
+    let changed: Vec<String> =
+        lines.iter().enumerate().map(|(i, l)| if i == 20 { "changed".to_string() } else { l.clone() }).collect();
     open(page, &format!("{}\n", lines.join("\n")), &format!("{}\n", changed.join("\n")), false);
     page.eval("() => window.diff.collapseUnchanged(3)");
     let visible = page.eval("() => Array.from(window.diff.modifiedEditor.core.visibleLines())");

@@ -43,7 +43,11 @@ fn color_at(page: &Page, offset: usize) -> Value {
 
 e2e!(highlights_come_from_the_worker, |page| {
     open(page, "fn main() {}\nlet plain = 1;", "rust");
-    poll("the keyword and the plain name differ in colour", || color_at(page, 0) != color_at(page, 17), |differ| *differ);
+    poll(
+        "the keyword and the plain name differ in colour",
+        || color_at(page, 0) != color_at(page, 17),
+        |differ| *differ,
+    );
 });
 
 e2e!(with_the_worker_pairs_stay_closed_inside_strings_and_selection_grows_by_syntax, |page| {

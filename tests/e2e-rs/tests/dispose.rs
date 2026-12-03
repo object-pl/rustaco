@@ -154,7 +154,20 @@ e2e!(dispose_is_idempotent_and_later_calls_do_nothing, |page| {
     );
     assert_eq!(result["model"], json!(true));
     assert_eq!(result["again"], json!(true));
-    for key in ["value", "set", "sel", "cmd", "find", "opts", "focus", "schedule", "snapshot", "suggest", "symbols", "modelValue"] {
+    for key in [
+        "value",
+        "set",
+        "sel",
+        "cmd",
+        "find",
+        "opts",
+        "focus",
+        "schedule",
+        "snapshot",
+        "suggest",
+        "symbols",
+        "modelValue",
+    ] {
         // `undefined` drops out of the JSON the page returns.
         assert!(result.get(key).is_none(), "{key} is {}", result[key]);
     }

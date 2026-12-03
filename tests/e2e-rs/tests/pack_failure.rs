@@ -24,6 +24,7 @@ e2e!(a_language_module_that_fails_to_load_warns_is_reported_and_set_language_res
     assert_eq!(failures[0]["pack"], json!("python"));
     assert!(failures[0]["url"].s().contains("syntax-python/rustaco_syntax_wasm_bg.wasm"));
     assert_eq!(failures[0]["hasError"], json!(true));
-    let warned = page.warnings().into_iter().filter(|w| w.contains("\"python\"") && w.contains("syntax-python")).count();
+    let warned =
+        page.warnings().into_iter().filter(|w| w.contains("\"python\"") && w.contains("syntax-python")).count();
     assert_eq!(warned, 1);
 });

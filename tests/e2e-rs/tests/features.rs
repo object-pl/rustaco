@@ -4,7 +4,8 @@
 use rustaco_e2e::prelude::*;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const PROGRAM: &str = "fn add(a, b) {\n    let sum = a + b;\n    print(sum);\n}\nlet total = add(1, 2);\nvar old = 1;\n";
+const PROGRAM: &str =
+    "fn add(a, b) {\n    let sum = a + b;\n    print(sum);\n}\nlet total = add(1, 2);\nvar old = 1;\n";
 
 fn open(page: &Page, value: &str) {
     page.goto("/");
@@ -116,11 +117,7 @@ e2e!(rename_format_and_a_quick_fix_edit_the_text_as_one_step_each, |page| {
     let menu = page.locator(r#"[role="dialog"][aria-label="Code actions"]"#);
     menu.expect_contains("Change var to let");
     page.press("Enter");
-    poll(
-        "the quick fix applied",
-        || value(page),
-        |v| v.as_str().is_some_and(|s| s.contains("let y = count;")),
-    );
+    poll("the quick fix applied", || value(page), |v| v.as_str().is_some_and(|s| s.contains("let y = count;")));
 });
 
 e2e!(document_highlights_folding_ranges_and_quick_outline_come_from_providers, |page| {
@@ -200,7 +197,13 @@ e2e!(semantic_tokens_colour_a_language_without_a_grammar_inlay_hints_push_text_r
 
     page.eval("() => window.editor.setValue('let n = 5;')");
     let eq = "let n ".len();
-    let x_of = || page.eval_with("(o) => { window.editor.core.render(false); return window.editor.core.positionOf(o)[0]; }", json!(eq)).f();
+    let x_of = || {
+        page.eval_with(
+            "(o) => { window.editor.core.render(false); return window.editor.core.positionOf(o)[0]; }",
+            json!(eq),
+        )
+        .f()
+    };
     let before = x_of();
     page.eval("() => window.editor.features.refreshInlayHints()");
     poll("inlay hints push the text right", x_of, |x| *x > before);
